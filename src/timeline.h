@@ -108,6 +108,7 @@ private:
     QPointF m_pointer;
     std::optional<int> m_target;
     std::optional<int> m_snapped; // the bound that attracts what is dragged
+    bool m_previewed = false;
     double m_before = 0; // where the video was before the drag, which moves it
 
     std::vector<int> m_flags; // marks of the source

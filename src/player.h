@@ -52,7 +52,7 @@ protected:
 private:
     void readRotation();
     QString fileTime(double time) const;
-    void command(const QStringList &args);
+    void command(const QStringList &args, quint64 id = 0);
     void readEvents();
     void drawFrames();
     void wake();
@@ -63,6 +63,8 @@ private:
     double m_time = 0;
     bool m_paused = true;
     bool m_loading = false;
+    quint64 m_lastSeek = 0;
+    bool m_seekStarted = false; // mpv has taken the last one, so what it says next is about it
     bool m_seeking = false; // the clock still says where it was before
 
     // mpv draws in its own thread, so a busy window never delays the picture or the sound.

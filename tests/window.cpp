@@ -7,6 +7,7 @@
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
 #include <QtEndian>
 #include <clocale>
 
@@ -100,6 +101,21 @@ private slots:
         SHOWS(50);
         player()->open(m_video, 0, 1, false);
         SHOWS(25);
+    }
+
+    // What mpv says about the first ones is not taken for the last one.
+    void seekingManyTimes()
+    {
+        for (int i = 0; i < 60; ++i) {
+            const double time = i % 2 ? 15 : 3;
+            player()->seek(time);
+            for (int j = 0; j < 5; ++j) {
+                QCoreApplication::processEvents();
+                QCOMPARE(player()->time(), time);
+            }
+            QThread::msleep(i % 8 * 10); // a busy window, that hears of this seek after the next one
+        }
+        SHOWS(375);
     }
 
     void goingFrameByFrame()

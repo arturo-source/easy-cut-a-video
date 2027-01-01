@@ -218,7 +218,7 @@ bool Timeline::cancelDrag()
     m_snapped.reset();
     if (was) {
         emit hint({});
-        if (m_playhead != m_before)
+        if (std::exchange(m_previewed, false))
             emit seekRequested(m_before);
     }
     m_target.reset();
@@ -340,8 +340,10 @@ void Timeline::dragTo(QPointF point)
         const int target = m_edit.nearestStart(snap(time) ? timeOf(*m_snapped) : time);
         const bool outside = target < m_selection->from || target > m_selection->to;
         const auto before = std::exchange(m_target, outside ? std::optional(target) : std::nullopt);
-        if (m_target && m_target != before)
+        if (m_target && m_target != before) {
+            m_previewed = true;
             emit targetChanged(target);
+        }
         update();
         return;
     }
@@ -375,7 +377,7 @@ void Timeline::mouseReleaseEvent(QMouseEvent *e)
     const Drag was = m_drag;
     const std::optional<int> target = m_target;
     if (target)
-        m_before = m_playhead; // it stays there
+        m_previewed = false; // it stays there
     cancelDrag();
     showCursor(e->position());
     if (was == Drag::Seek)

@@ -138,7 +138,7 @@ void Player::mousePressEvent(QMouseEvent *e)
         emit clicked();
 }
 
-void Player::command(const QStringList &args)
+void Player::command(const QStringList &args, quint64 id)
 {
     std::vector<QByteArray> bytes;
     for (const QString &a : args)
@@ -147,7 +147,7 @@ void Player::command(const QStringList &args)
     for (const QByteArray &b : bytes)
         list.push_back(b.constData());
     list.push_back(nullptr);
-    mpv_command_async(m_mpv, 0, list.data());
+    mpv_command_async(m_mpv, id, list.data());
 }
 
 // Negative times would count from the end.
@@ -186,9 +186,10 @@ void Player::seek(double time)
 {
     m_time = time;
     m_seeking = true;
+    m_seekStarted = false;
     // mpv ignores this while it opens a file, so it waits until then.
     if (!m_loading)
-        command({u"seek"_s, fileTime(time), u"absolute+exact"_s});
+        command({u"seek"_s, fileTime(time), u"absolute+exact"_s}, ++m_lastSeek);
     emit timeChanged();
 }
 
@@ -219,8 +220,16 @@ void Player::readEvents()
                 seek(m_time);
             emit opened();
             break;
+        case MPV_EVENT_COMMAND_REPLY:
+            if (event->reply_userdata == m_lastSeek && m_lastSeek) {
+                m_seekStarted = true;
+                if (event->error < 0)
+                    m_seeking = false;
+            }
+            break;
         case MPV_EVENT_PLAYBACK_RESTART:
-            m_seeking = false;
+            if (m_seekStarted)
+                m_seeking = false;
             break;
         case MPV_EVENT_END_FILE: {
             const auto *end = static_cast<mpv_event_end_file *>(event->data);
