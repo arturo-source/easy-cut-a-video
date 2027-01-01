@@ -22,10 +22,10 @@ missing=$(find "$app" -type f \( -perm -100 -o -name '*.dylib' \) | while read -
     otool -L "$file" | awk 'NR > 1 { print $1 }' | while read -r library; do
         [ "${library##*/}" = "${file##*/}" ] && continue
         case $library in
-            /usr/lib/* | /System/*) ;;
-            @*) inside=$(echo "$library" | sed -E 's,^@[a-z_]+/(\.\./)*(Frameworks/)?,,')
+            (/usr/lib/* | /System/*) ;;
+            (@*) inside=$(echo "$library" | sed -E 's,^@[a-z_]+/(\.\./)*(Frameworks/)?,,')
                 [ -e "$app/Contents/Frameworks/$inside" ] || echo "$library, for $file" ;;
-            *) echo "$library, for $file" ;;
+            (*) echo "$library, for $file" ;;
         esac
     done
 done)
