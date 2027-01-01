@@ -64,6 +64,7 @@ private:
     void play();
     void toggle();
     void playSelection();
+    void showTarget(int target);
     void showEdge(Timeline::Edge edge);
     void setSpeed(double speed);
     void playerMoved();
@@ -76,7 +77,7 @@ private:
     Player *m_player;
     Timeline *m_timeline;
     QLabel *m_name, *m_notice, *m_clock, *m_from, *m_to, *m_length, *m_hint, *m_toast;
-    QPushButton *m_another, *m_undo, *m_redo, *m_save, *m_play;
+    QPushButton *m_another, *m_undo, *m_redo, *m_save, *m_play, *m_mark;
     QWidget *m_noSelection, *m_withSelection;
     std::vector<std::pair<double, QPushButton *>> m_speeds;
     QTimer m_toastTimer;

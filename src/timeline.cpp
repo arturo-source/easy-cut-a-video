@@ -7,6 +7,7 @@
 #include <QPainterPath>
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 using namespace Qt::StringLiterals;
 
@@ -16,6 +17,7 @@ constexpr double rulerHeight = 26;
 constexpr double overviewHeight = 40;
 constexpr double spacing = 9;
 constexpr double reach = 9; // pixels around an edge where it can be grabbed
+constexpr double attraction = 9; // pixels
 constexpr double shortestView = 2;
 
 } // namespace
@@ -59,6 +61,9 @@ void Timeline::setEdit(const Edit &edit, bool exact)
     m_edit = edit;
     m_exact = exact;
     m_ready = !edit.pieces().empty();
+    if (!m_ready)
+        m_flags.clear();
+    placeFlags();
     m_selection.reset();
     m_drag = Drag::None;
     ++m_version;
@@ -130,6 +135,61 @@ void Timeline::nudge(Edge edge, int steps)
     reveal(timeOf(edge == From ? s.from : s.to));
 }
 
+void Timeline::toggleFlag(double time)
+{
+    if (!m_ready || !m_busy.isEmpty() || m_drag != Drag::None)
+        return;
+    const int bound = flagBound(time);
+    const double off = timeOf(bound) - time;
+    if (std::erase(m_flags, m_edit.bounds()[size_t(bound)].mark) == 0) {
+        m_flags.push_back(m_edit.bounds()[size_t(bound)].mark);
+        emit hint(std::abs(off) > 0.15 ? tr("Marked at the nearest ▲, %1 seconds %2: in this video pieces can only be dropped there.").arg(std::abs(off), 0, 'f', 1).arg(off > 0 ? tr("later") : tr("earlier"))
+                                       : tr("Marked. What you drag near it will go exactly there."));
+    } else {
+        emit hint({});
+    }
+    placeFlags();
+    update();
+}
+
+bool Timeline::hasFlag(double time) const
+{
+    return m_ready && !m_flagBounds.empty() && std::ranges::count(m_flagBounds, flagBound(time)) > 0;
+}
+
+void Timeline::placeFlags()
+{
+    m_flagBounds.clear();
+    const auto &bounds = m_edit.bounds();
+    for (const int flag : m_flags) {
+        const auto at = std::ranges::find(bounds, flag, &Bound::mark);
+        if (at != bounds.end()) // or its frame was removed, and undoing brings it back
+            m_flagBounds.push_back(int(at - bounds.begin()));
+    }
+    emit flagsChanged();
+}
+
+std::optional<int> Timeline::snap(double time)
+{
+    const bool whole = m_drag == Drag::Move && m_pointer.y() >= overview().top() - spacing / 2;
+    double nearest = attraction * (whole ? m_edit.total() : m_span) / std::max(1, width());
+    m_snapped.reset();
+    const auto attract = [&](int bound) {
+        const double off = std::abs(timeOf(bound) - time);
+        if (off <= nearest) {
+            nearest = off;
+            m_snapped = bound;
+        }
+    };
+    attract(m_edit.nearest(m_before));
+    for (const double join : m_edit.joins())
+        attract(m_edit.nearest(join));
+    // The last ones win when several are in the same place.
+    for (const int flag : m_flagBounds)
+        attract(flag);
+    return m_snapped;
+}
+
 void Timeline::reveal(double time)
 {
     if (time < m_from || time > m_from + m_span)
@@ -155,6 +215,12 @@ bool Timeline::cancelDrag()
 {
     const bool was = m_drag == Drag::Move;
     m_drag = Drag::None;
+    m_snapped.reset();
+    if (was) {
+        emit hint({});
+        if (m_playhead != m_before)
+            emit seekRequested(m_before);
+    }
     m_target.reset();
     m_scroll.stop();
     update();
@@ -218,6 +284,7 @@ void Timeline::mousePressEvent(QMouseEvent *e)
     if (!m_ready || !m_busy.isEmpty() || e->button() != Qt::LeftButton)
         return;
     m_pointer = m_pressed = e->position();
+    m_before = m_playhead;
     if (grip().contains(m_pressed)) {
         // What is moved needs a place where the picture can begin.
         int from = m_selection->from;
@@ -241,6 +308,11 @@ void Timeline::mousePressEvent(QMouseEvent *e)
     } else {
         m_drag = Drag::Seek;
         m_pressedTime = timeAt(m_pressed);
+        // The flag itself leads exactly to its frame.
+        for (const int flag : m_flagBounds) {
+            if (m_pressed.y() < rulerHeight && std::abs(m_pressed.x() - x(timeOf(flag)) - 4) < 8)
+                m_pressedTime = timeOf(flag);
+        }
     }
     update();
 }
@@ -256,7 +328,7 @@ void Timeline::mouseMoveEvent(QMouseEvent *e)
 
 void Timeline::dragTo(QPointF point)
 {
-    const double time = timeAt(point);
+    double time = timeAt(point);
     switch (m_drag) {
     case Drag::None:
         return;
@@ -265,9 +337,11 @@ void Timeline::dragTo(QPointF point)
         setView(time - m_span / 2, m_span);
         return;
     case Drag::Move: {
-        const int target = m_edit.nearestStart(time);
+        const int target = m_edit.nearestStart(snap(time) ? timeOf(*m_snapped) : time);
         const bool outside = target < m_selection->from || target > m_selection->to;
-        m_target = outside ? std::optional(target) : std::nullopt;
+        const auto before = std::exchange(m_target, outside ? std::optional(target) : std::nullopt);
+        if (m_target && m_target != before)
+            emit targetChanged(target);
         update();
         return;
     }
@@ -276,15 +350,19 @@ void Timeline::dragTo(QPointF point)
             return;
         // A new selection: the press is one edge and the pointer drags the other.
         m_drag = Drag::Select;
+        if (snap(m_pressedTime))
+            m_pressedTime = timeOf(*m_snapped);
         m_scroll.start();
         [[fallthrough]];
     case Drag::Select:
+        if (snap(time))
+            time = timeOf(*m_snapped);
         m_selection = Selection{std::min(m_edit.nearest(std::min(time, m_pressedTime)), int(m_edit.bounds().size()) - 2), int(m_edit.bounds().size()) - 1};
         m_dragEdge = time < m_pressedTime ? From : To;
         setEdge(To, std::max(time, m_pressedTime));
         break;
     case Drag::Resize:
-        setEdge(m_dragEdge, time);
+        setEdge(m_dragEdge, snap(time) ? timeOf(*m_snapped) : time);
         break;
     }
     emit edgeMoved(m_dragEdge);
@@ -296,6 +374,8 @@ void Timeline::mouseReleaseEvent(QMouseEvent *e)
         return;
     const Drag was = m_drag;
     const std::optional<int> target = m_target;
+    if (target)
+        m_before = m_playhead; // it stays there
     cancelDrag();
     showCursor(e->position());
     if (was == Drag::Seek)
@@ -419,6 +499,18 @@ void Timeline::paintEvent(QPaintEvent *)
         p.fillRect(QRectF(wholeX(join) - 0.5, whole.top(), 1, whole.height()), theme::green);
     }
 
+    for (const int flag : m_flagBounds) {
+        const bool active = m_snapped == flag;
+        const double at = x(timeOf(flag)), w = active ? 3 : 1.5;
+        p.fillRect(QRectF(at - w / 2, 0, w, top.height()), theme::purple);
+        p.fillRect(QRectF(wholeX(timeOf(flag)) - w / 2, whole.top(), w, whole.height()), theme::purple);
+        p.setPen(Qt::NoPen);
+        p.setBrush(theme::purple);
+        p.drawPolygon(QPolygonF({{at, 1}, {at + 13, 7}, {at, 13}}));
+        const double small = wholeX(timeOf(flag));
+        p.drawPolygon(QPolygonF({{small, whole.top()}, {small + 9, whole.top() + 4.5}, {small, whole.top() + 9}}));
+    }
+
     if (m_selection && !moving) {
         p.setPen(Qt::NoPen);
         p.setBrush(theme::red);
@@ -438,12 +530,15 @@ void Timeline::paintEvent(QPaintEvent *)
 
     if (m_selection && !grip().isEmpty()) {
         QRectF pill = grip();
-        const QString text = moving ? (m_target ? tr("Drop it here") : tr("Drag to move")) : tr("Drag to move");
+        const QString text = moving && m_target ? tr("Drop at %1").arg(clockText(timeOf(*m_target))) : tr("Drag to move");
         if (moving) {
             if (m_target) {
-                p.fillRect(QRectF(x(timeOf(*m_target)) - 2, 0, 4, top.height()), theme::blue);
-                p.fillRect(QRectF(wholeX(timeOf(*m_target)) - 2, whole.top(), 4, whole.height()), theme::blue);
+                const bool onFlag = m_snapped && std::ranges::count(m_flagBounds, *m_snapped) > 0;
+                const QColor color = onFlag ? theme::purple : theme::blue;
+                p.fillRect(QRectF(x(timeOf(*m_target)) - 2, 0, 4, top.height()), color);
+                p.fillRect(QRectF(wholeX(timeOf(*m_target)) - 2, whole.top(), 4, whole.height()), color);
             }
+            pill.setWidth(fontMetrics().horizontalAdvance(text) + 44);
             pill.moveCenter({std::clamp(m_pointer.x(), pill.width() / 2, width() - pill.width() / 2), std::clamp(m_pointer.y(), pill.height() / 2, height() - pill.height() / 2)});
         }
         p.setPen(Qt::NoPen);

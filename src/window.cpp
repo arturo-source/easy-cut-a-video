@@ -153,6 +153,9 @@ QWidget *Window::makeEditor()
     connect(m_timeline, &Timeline::selectionChanged, this, &Window::refresh);
     connect(m_timeline, &Timeline::edgeMoved, this, &Window::showEdge);
     connect(m_timeline, &Timeline::moveRequested, this, &Window::moveSelection);
+    connect(m_timeline, &Timeline::targetChanged, this, &Window::showTarget);
+    connect(m_player, &Player::pausedChanged, this, &Window::playerMoved);
+    connect(m_timeline, &Timeline::flagsChanged, this, &Window::playerMoved);
     column->addWidget(m_timeline);
     column->addWidget(makeActions());
     m_hint = label(u"hint"_s);
@@ -169,6 +172,10 @@ QWidget *Window::makeTransport()
     m_play->setMinimumWidth(120);
     connect(m_play, &QPushButton::clicked, this, &Window::toggle);
     r->addWidget(m_clock = label(u"clock"_s));
+    r->addSpacing(12);
+    r->addWidget(m_mark = button(tr("Mark"), {}, tr("M key. Pieces dragged near a mark go exactly there")));
+    m_mark->setMinimumWidth(120);
+    connect(m_mark, &QPushButton::clicked, this, [this] { m_timeline->toggleFlag(m_player->time()); });
     r->addStretch();
     r->addWidget(label(u"watchAt"_s, tr("Watch at")));
     for (const auto &[speed, text] : {std::pair(1.0, u"×1"_s), std::pair(1.5, u"×1.5"_s), std::pair(2.0, u"×2"_s)}) {
@@ -481,6 +488,14 @@ void Window::showEdge(Timeline::Edge edge)
     m_player->seek(edge == Timeline::From ? m_edit.frameBefore(m_edit.bounds()[s.from].time) : m_edit.frameAt(m_edit.bounds()[s.to].time));
 }
 
+// Shows the last frame before the place where the piece would go.
+void Window::showTarget(int target)
+{
+    m_stopAt.reset();
+    m_player->setPaused(true);
+    m_player->seek(m_edit.frameBefore(m_edit.bounds()[target].time));
+}
+
 void Window::setSpeed(double speed)
 {
     m_player->setSpeed(speed);
@@ -496,6 +511,7 @@ void Window::playerMoved()
         m_player->setPaused(true);
     }
     m_timeline->setPlayhead(time, !m_player->isPaused());
+    m_mark->setText(m_player->isPaused() && m_timeline->hasFlag(time) ? tr("Remove mark") : tr("Mark"));
     m_clock->setText(m_project && !m_busy ? tr("%1 of %2").arg(clockText(time), clockText(m_edit.total())) : clockText(time));
 }
 
@@ -524,6 +540,7 @@ void Window::resizeEvent(QResizeEvent *e)
 void Window::refresh()
 {
     const bool ready = m_project && !m_busy;
+    m_mark->setEnabled(ready);
     m_play->setText(m_player->isPaused() ? tr("▶  Play") : tr("❚❚  Pause"));
     m_another->setEnabled(!m_busy);
     m_undo->setEnabled(ready && !m_done.empty());
@@ -574,6 +591,9 @@ void Window::keyPressEvent(QKeyEvent *e)
         break;
     case Qt::Key_O:
         m_timeline->setEdge(Timeline::To, time);
+        break;
+    case Qt::Key_M:
+        m_timeline->toggleFlag(time);
         break;
     case Qt::Key_1:
         setSpeed(1);

@@ -29,6 +29,8 @@ Open the video, or drop it on the window.
    Fine-tune each edge with ◀ ▶: the picture shows the frame that will stay beside the cut.
 2. **Remove piece**, or **drag its blue handle** to wherever it should go. Playback starts 2 seconds
    before the change.
+   To drop it at an exact frame, go there first and press `M`: what you drag snaps to your marks, to
+   earlier cuts and to where the video was. While you drag, the picture shows the frame it will go after.
 3. **Save video** creates `final (cut).mp4` beside the original, which is never touched.
    If there is one already, it creates `final (cut 2).mp4`, and so on.
 
@@ -37,6 +39,7 @@ Open the video, or drop it on the window.
 | Space | play / pause |
 | `1` `2` | watch at normal / double speed (the saved video doesn't change) |
 | `I` `O` | the piece starts / ends here |
+| `M` | mark this frame, or remove its mark |
 | Delete | remove the piece |
 | ← → | one frame (with Shift, one second) |
 | Ctrl+Z, Ctrl+Shift+Z | undo, redo |

@@ -196,6 +196,46 @@ private slots:
         QVERIFY(m_window->isChanged());
     }
 
+    // A mark is exact even if the piece is dropped some pixels away, and the picture shows where.
+    void droppingOnAMark()
+    {
+        const Pieces before = m_window->edit().pieces();
+        timeline()->zoom(1000);
+        player()->seek(m_window->edit().bounds()[301].time);
+        SHOWS(mark(301));
+        QTest::qWait(200);
+        key(Qt::Key_M);
+        key(Qt::Key_M);
+        QVERIFY(!timeline()->hasFlag(player()->time()));
+        key(Qt::Key_M);
+        QVERIFY(timeline()->hasFlag(player()->time()));
+        player()->seek(0);
+        SHOWS(0);
+        timeline()->setSelection(Selection{20, 60});
+        const QPoint near = timeline()->pointAt(m_window->edit().bounds()[301].time) + QPoint(6, 0);
+
+        // Giving up leaves the video where it was.
+        QTest::mousePress(timeline(), Qt::LeftButton, {}, timeline()->gripCenter());
+        QTest::mouseMove(timeline(), near);
+        SHOWS(mark(300));
+        key(Qt::Key_Escape);
+        SHOWS(0);
+        QTest::mouseRelease(timeline(), Qt::LeftButton, {}, near);
+        QVERIFY(!m_window->isBusy());
+
+        drag(timeline()->gripCenter(), near);
+        DONE();
+        QCOMPARE(m_window->edit().pieces(), (Pieces{{0, 20}, {60, 101}, {163, 363}, {20, 60}, {363, 500}}));
+        // The mark stays with its frame, now after the piece.
+        QVERIFY(timeline()->hasFlag(m_window->edit().bounds()[301].time));
+        key(Qt::Key_Z, Qt::ControlModifier);
+        DONE();
+        QCOMPARE(m_window->edit().pieces(), before);
+        player()->seek(m_window->edit().bounds()[301].time);
+        QTest::qWait(300);
+        key(Qt::Key_M);
+    }
+
     void moving()
     {
         timeline()->setSelection(Selection{20, 60});

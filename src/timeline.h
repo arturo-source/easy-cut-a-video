@@ -38,6 +38,11 @@ public:
     void setEdge(Edge edge, double time);
     void nudge(Edge edge, int steps);
 
+    // Flags are places that the person marks to drop or cut there exactly. They stay with their
+    // frame whatever is done with the pieces. This puts one at `time`, or takes away the one there.
+    void toggleFlag(double time);
+    bool hasFlag(double time) const;
+
     void reveal(double time);
     void zoom(double by, std::optional<double> around = {});
     // Gives up a drag. Returns whether there was one.
@@ -54,6 +59,9 @@ signals:
     void edgeMoved(Timeline::Edge edge);
     // Drop the selection at this bound.
     void moveRequested(int target);
+    // The selection is being dragged and would be dropped at this bound.
+    void targetChanged(int target);
+    void flagsChanged();
     void hint(const QString &text);
 
 protected:
@@ -73,6 +81,10 @@ private:
     double x(double time) const;
     double timeAt(QPointF point) const;
     std::optional<Edge> edgeAt(QPointF point) const;
+    int flagBound(double time) const { return m_edit.nearestStart(time); }
+    void placeFlags();
+    // The bound of a flag, a join or where the video was, when `time` is a few pixels from it.
+    std::optional<int> snap(double time);
     void setView(double from, double span);
     void dragTo(QPointF point);
     void showCursor(QPointF point);
@@ -95,6 +107,11 @@ private:
     Edge m_dragEdge = To;
     QPointF m_pointer;
     std::optional<int> m_target;
+    std::optional<int> m_snapped; // the bound that attracts what is dragged
+    double m_before = 0; // where the video was before the drag, which moves it
+
+    std::vector<int> m_flags; // marks of the source
+    std::vector<int> m_flagBounds; // where those that remain are now
     QTimer m_scroll; // while something is dragged past a side
     QTimer m_spin;
     int m_angle = 0;
