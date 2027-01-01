@@ -14,6 +14,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 APP = os.environ.get("EASYCUT") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "easycut")
 SECONDS = 20
+# Videos where any frame can be an edge; the others only have some marks.
+EXACT = {"mp4", "ntsc", "60fps-44k", "vfr", "mov-pcm", "baseline", "main-long-gop", "open-gop", "no-sound", "two-tracks"}
 TONE = lambda second: 400 + 40 * (second % 40)
 H264 = ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p"]
 # name: (fps, options, file)
@@ -26,6 +28,9 @@ VIDEOS = {
     "open-gop": ("30", H264 + ["-x264-params", "open-gop=1:keyint=30:bframes=3:scenecut=0", "-c:a", "aac"], "a.mp4"),
     "hevc-open-gop": ("25", ["-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error:keyint=25:open-gop=1:bframes=3", "-pix_fmt", "yuv420p", "-tag:v", "hvc1", "-c:a", "aac"], "a.mp4"),
     "mov-pcm": ("25", H264 + ["-g", "25", "-c:a", "pcm_s16le"], "a.mov"),
+    "baseline": ("30", H264 + ["-profile:v", "baseline", "-g", "60", "-c:a", "aac"], "a.mp4"),
+    "main-long-gop": ("24", H264 + ["-profile:v", "main", "-bf", "1", "-g", "240", "-sc_threshold", "0", "-c:a", "aac"], "a.mov"),
+    "sound-first": ("30", H264 + ["-g", "45", "-map", "1:a", "-map", "0:v", "-c:a", "aac"], "a.mp4"),
     "mkv": ("30", H264 + ["-g", "30", "-c:a", "aac"], "a.mkv"),
     "webm": ("30", ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-g", "30", "-c:a", "libopus"], "a.webm"),
     "no-sound": ("30", H264 + ["-g", "30", "-an"], "a.mp4"),
@@ -47,6 +52,18 @@ def frames(path):
     rows = [l.split(",") for l in out.splitlines() if l and l[0] != "#"]
     first = int(rows[0][2])
     return [((int(r[2]) - first) * num / den, r[5].strip()) for r in rows]
+
+
+def picture(path, n):
+    """Frame `n` as shown, in grey."""
+    return sh("ffmpeg", "-v", "error", "-i", path, "-map", "0:v:0", "-fps_mode", "passthrough", "-vf", f"select=eq(n\\,{n}),format=gray", "-frames:v", "1", "-f", "rawvideo", "-")
+
+
+def resets(path):
+    """The seconds of the keyframes. In open GOPs only the first one is a true reset."""
+    rows = sh("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", path).decode().split()
+    first = min(float(r.split(",")[0]) for r in rows)
+    return [float(r.split(",")[0]) - first for r in rows if ",K" in r]
 
 
 def first_time(path, track):
@@ -79,19 +96,34 @@ class App:
             raise RuntimeError(json.loads(e.read())["message"])
 
 
-def check(name, pieces, info, source, out, has_sound):
+def check(name, pieces, info, source, path, out, has_sound):
     """Compares `out` with what those pieces of the source should give."""
-    when = dict(zip(info["at"], info["time"]))
+    when = info["time"]
     spans, total = [], 0.0
     for a, b in pieces:
         spans.append((when[a], when[b], total))
         total += when[b] - when[a]
-    want = [(t - a + o, h) for a, b, o in spans for t, h in source if a - 1e-3 <= t < b - 1e-3]
+    want, place = [], []
+    for a, b, o in spans:
+        # Only what comes before the first keyframe, or a few frames at the end, may be encoded again.
+        copied = min([k for k in resets(path) if k > a - 1e-3 and (name != "open-gop" or k == 0)] + [b])
+        inside = [(n, t, h) for n, (t, h) in enumerate(source) if a - 1e-3 <= t < b - 1e-3]
+        for i, (n, t, h) in enumerate(inside):
+            want.append((t - a + o, h))
+            place.append((n, info["exact"] and (t < copied - 1e-3 or i >= len(inside) - 4)))
     got = frames(out)
     assert len(got) == len(want), f"{len(got)} frames instead of {len(want)}"
     for i, ((t, h), (u, g)) in enumerate(zip(want, got)):
-        assert h == g, f"frame {i} is not the expected one"
+        assert h == g or place[i][1], f"frame {i} is not the expected one"
         assert abs(t - u) < 0.003, f"frame {i} is shown at {u:.3f} instead of {t:.3f}"
+    # Encoded frames aren't identical, but they have to be the right ones and look the same.
+    encoded = [i for i in range(len(want)) if want[i][1] != got[i][1]]
+    for i in random.Random(1).sample(encoded, min(6, len(encoded))):
+        shown, n = picture(out, i), place[i][0]
+        far = lambda m: sum((x - y) ** 2 for x, y in zip(shown[::5], picture(path, m)[::5])) / len(shown[::5])
+        near = far(n)
+        assert near < 12, f"frame {i} looks different ({near:.1f})"
+        assert near < min(far(m) for m in (n - 1, n + 1) if 0 <= m < len(source)), f"frame {i} is not the expected one"
     if has_sound:
         pcm = array.array("h", sh("ffmpeg", "-v", "error", "-i", out, "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "s16le", "-"))
         lead = first_time(out, "v:0") - first_time(out, "a:0")
@@ -105,9 +137,8 @@ def check(name, pieces, info, source, out, has_sound):
 
 
 def scenarios(info, rng):
-    at, keys = info["at"], [info["at"][k] for k in info["keys"]]
-    end = at[-1]
-    cuts = [c for c in at if 0 < c < end]
+    keys, end = info["keys"], len(info["time"]) - 1
+    cuts = list(range(1, end))
     yield "remove the start", [(keys[len(keys) // 4], end)]
     yield "remove the end", [(0, cuts[len(cuts) * 2 // 3])]
     k = len(keys) // 3
@@ -115,9 +146,9 @@ def scenarios(info, rng):
         yield "move", [(0, keys[k]), (keys[2 * k], keys[2 * k + 1]), (keys[k], keys[2 * k]), (keys[2 * k + 1], end)]
     many, start = [], 0
     while start < end:
-        stop = rng.choice([c for c in cuts if c > start][:40] or [end])
+        stop = rng.choice([c for c in cuts if c > start][:60] or [end])
         many.append((start, stop))
-        start = next((x for x in keys if x > stop), end)
+        start = next((x for x in keys if x > stop + (rng.randrange(40) if info["exact"] else 0)), end)
     yield f"{len(many) - 1} cuts in a row", many
     rng.shuffle(many)
     yield "shuffled", many
@@ -133,6 +164,7 @@ def test(name):
         app, done = App(path), []
         try:
             info = json.loads(app.call("info"))
+            assert info["exact"] == (name in EXACT), f"{name}: exact is {info['exact']}"
             source = frames(path)
             for title, pieces in scenarios(info, random.Random(7)):
                 try:
@@ -141,7 +173,7 @@ def test(name):
                     out = json.loads(app.post("save"))["path"]
                     if not info["light_preview"]:
                         assert open(out, "rb").read(65536) == preview, "the saved file is not the previewed one"
-                    check(name, pieces, info, source, out, "-an" not in options)
+                    check(name, pieces, info, source, path, out, "-an" not in options)
                     done.append(title)
                 except (AssertionError, RuntimeError) as e:
                     raise AssertionError(f"{name} · {title}: {e}")

@@ -6,7 +6,7 @@ const $ = id => document.getElementById(id)
 const video = $('video')
 
 let info, peaks            // the source: where it can be cut, and how it sounds
-let pieces = []            // [{start, end}], positions in info.at
+let pieces = []            // [{start, end}], positions in info.time
 let bounds = []            // every cut of the result: {t, piece, cut, key}
 let keys = []              // the bounds where the picture can resume
 let total = 0              // seconds
@@ -66,7 +66,7 @@ $('toast').onclick = () => { $('toast').hidden = true }
 async function showEditor() {
   info = await (await ask('info')).json()
   peaks = new Uint8Array(await (await ask('peaks')).arrayBuffer())
-  pieces = [{ start: 0, end: info.at.length - 1 }]
+  pieces = [{ start: 0, end: info.time.length - 1 }]
   info.isKey = new Set(info.keys)
   savedPieces = JSON.stringify(pieces)
   done = []; undone = []; sel = null; placing = false
@@ -75,8 +75,8 @@ async function showEditor() {
   $('name').textContent = info.name
   const gap = total / info.keys.length
   const notes = []
-  if (info.keys.length < 2 && total > 2) notes.push('This video was exported with no points where the picture can resume, so without re-encoding only its end can be removed. Ask for an export with a keyframe every second and closed GOPs.')
-  else if (gap > 1.5) notes.push(`In this video the picture can only resume every ${gap.toFixed(1)} s on average (the ▲ marks). For finer cuts, ask for an export with a keyframe every second or less.`)
+  if (!info.exact && info.keys.length < 2 && total > 2) notes.push('This video was exported with no points where the picture can resume, so only its end can be removed. Ask for an export with a keyframe every second and closed GOPs.')
+  else if (!info.exact && gap > 1.5) notes.push(`In this video the picture can only resume every ${gap.toFixed(1)} s on average (the ▲ marks). For finer cuts, ask for an export with a keyframe every second or less.`)
   if (info.light_preview) notes.push('The browser cannot play this format, so you are watching a light copy. It is saved in the original quality.')
   $('notice').textContent = notes.join(' ')
   $('notice').hidden = !notes.length
@@ -146,7 +146,7 @@ const changed = () => !!info && JSON.stringify(pieces) !== savedPieces
 
 async function apply(next, lookAt, before = { pieces, sel }) {
   const ok = await during('Preparing the result…', async () => {
-    await ask('build', { pieces: next.map(p => ({ start: info.at[p.start], end: info.at[p.end] })) })
+    await ask('build', { pieces: next.map(p => ({ start: p.start, end: p.end })) })
     pieces = next; sel = null; placing = false
     measure()
     if (before) { done.push(before); undone = [] }
@@ -261,7 +261,7 @@ function setEdge(side, t) {
     sel = { a, b: keys[i] }
     if (sel.b.t <= a.t) { sel = was; return }
     const off = sel.b.t - t
-    hint(Math.abs(off) > 0.15 ? `Without re-encoding, the picture can only resume at the ▲ marks. The nearest one is ${plural(Math.abs(off), 'second', 'seconds')} ${off > 0 ? 'later' : 'earlier'}.` : '')
+    hint(!info.exact && Math.abs(off) > 0.15 ? `In this video the picture can only resume at the ▲ marks. The nearest one is ${plural(Math.abs(off), 'second', 'seconds')} ${off > 0 ? 'later' : 'earlier'}.` : '')
   }
   refresh()
 }
@@ -330,8 +330,8 @@ function paint(canvas, from, span, full) {
     g.fillStyle = placing ? '#4c9dff55' : '#ff625755'
     g.fillRect(x(sel.a.t), ruler, Math.max(2, x(sel.b.t) - x(sel.a.t)), h - ruler)
   }
-  // Where the picture can resume.
-  if (!full) {
+  // Where the picture can resume, unless that is anywhere.
+  if (!full && !info.exact) {
     g.fillStyle = '#ffc24b'
     let last = -99
     for (let i = nearestIndex(keys, from); i < keys.length && keys[i].t <= from + span; i++) {

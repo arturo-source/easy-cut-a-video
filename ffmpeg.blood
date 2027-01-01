@@ -9,11 +9,19 @@ pub struct Problem {
 
 priv const PEAKS_PER_SECOND: u64 = 100
 priv const WAVE_RATE: u64 = 8000
+/// The most seconds encoded at one side of a cut. Files with rarer resets keep to their clean cuts.
+priv const LONGEST_ENCODED: f64 = 30.0
+/// Seconds read before and after the packets wanted, since sound and picture aren't stored in step.
+priv const MARGIN: f64 = 5.0
 
 pub struct Source {
     pub path: str,
     pub media: Media,
     pub cuts: Vec<Cut>,
+    pub marks: Vec<Mark>,
+    /// Whether any frame can be an edge, encoding again only the few pictures around it.
+    pub exact: bool,
+    pub encoding: Encoding,
     /// Loudness from 0 to 255, [[PEAKS_PER_SECOND]] of them per second.
     pub peaks: Vec<u8>,
     /// When the first peak sounds, in seconds from the first frame.
@@ -31,6 +39,10 @@ priv struct ProbeStream {
     codec_type: str,
     codec_name: Option<str>,
     pix_fmt: Option<str>,
+    profile: Option<str>,
+    level: Option<i64>,
+    has_b_frames: Option<u64>,
+    field_order: Option<str>,
     time_base: str,
     disposition: ProbeDisposition,
 }
@@ -47,7 +59,7 @@ priv fn run(program: str, args: Vec<str>) -> str needs { std.sys.Process } fails
     said[0].clone()
 }
 
-/// Runs `program` once per list of arguments, all at the same time.
+/// Runs `program` once per list of arguments, a few at the same time.
 priv fn run_together(program: str, all: Vec<Vec<str>>) -> Vec<str> needs { std.sys.Process } fails { Problem } {
     let cmds: Vec<std.sys.Command> = []
     for args in all {
@@ -55,7 +67,7 @@ priv fn run_together(program: str, all: Vec<Vec<str>>) -> Vec<str> needs { std.s
         for a in args { std.sys.arg(mut cmd, a) }
         cmds.push(move cmd)
     }
-    let done = std.sys.run_batch(cmds, cmds.len()) catch {
+    let done = std.sys.run_batch(cmds, 4) catch {
         std.sys.IoError { kind: _, path: _ } => fail Problem { message: "Could not run $program. Is ffmpeg 5.1 or later installed?" },
     }
     let said: Vec<str> = []
@@ -73,11 +85,12 @@ priv fn last_lines(text: str) -> str {
 }
 
 /// Reads the tracks and every packet of `path`. Nothing is decoded.
-pub fn read_media(path: str) -> (Media, f64) needs { std.sys.Process } fails { Problem } {
-    let info = run("ffprobe", ["-v", "error", "-show_entries", "format=start_time:stream=index,codec_type,codec_name,pix_fmt,time_base:stream_disposition=attached_pic", "-of", "json", path.clone()])?
+pub fn read_media(path: str) -> (Media, f64, Encoding) needs { std.sys.Process } fails { Problem } {
+    let info = run("ffprobe", ["-v", "error", "-show_entries", "format=start_time:stream=index,codec_type,codec_name,pix_fmt,profile,level,has_b_frames,field_order,time_base:stream_disposition=attached_pic", "-of", "json", path.clone()])?
     let probe = std.json.decode<Probe>(info) catch { _ => fail Problem { message: "This file could not be understood. Is it really a video?" } }
     let video: Option<Track> = .None
     let audio: Vec<Track> = []
+    let encoding = Encoding { profile: "", level: 0, reorder: 0, interlaced: false }
     for s in probe.streams {
         let wanted = s.codec_type == "audio" || (s.codec_type == "video" && s.disposition.attached_pic == 0 && video.is_none())
         if !wanted { continue }
@@ -90,7 +103,14 @@ pub fn read_media(path: str) -> (Media, f64) needs { std.sys.Process } fails { P
             den: std.num.parse_i64(base[1]) ?? 1,
             packets: [],
         }
-        if s.codec_type == "audio" { audio.push(move track) } else { video = .Some(move track) }
+        if s.codec_type == "audio" { audio.push(move track); continue }
+        video = .Some(move track)
+        encoding = Encoding {
+            profile: s.profile.clone() ?? "",
+            level: std.num.max(s.level ?? 0, 0).to_u64(),
+            reorder: s.has_b_frames ?? 0,
+            interlaced: match s.field_order.clone() ?? "unknown" { "progressive" | "unknown" => false, _ => true },
+        }
     }
     let .Some(picture) = move video else { fail Problem { message: "This file has no picture." } }
     let media = Media { video: move picture, audio: move audio }
@@ -112,7 +132,7 @@ pub fn read_media(path: str) -> (Media, f64) needs { std.sys.Process } fails { P
     if media.video.packets.is_empty() { fail Problem { message: "This file has no picture." } }
     fill_durations(mut media.video)
     for i in 0..media.audio.len() { fill_durations(mut media.audio[i]) }
-    (move media, std.num.parse_f64(probe.format.start_time.clone() ?? "0") ?? 0.0)
+    (move media, std.num.parse_f64(probe.format.start_time.clone() ?? "0") ?? 0.0, move encoding)
 }
 
 /// Some containers leave packets without a duration. They get the track's average.
@@ -130,7 +150,7 @@ priv fn fill_durations(mut t: Track) {
 }
 
 pub fn open_source(path: str, scratch: str) -> Source needs { std.sys.Process, std.sys.Fs } fails { Problem } {
-    let (media, start_time) = read_media(path)?
+    let (media, start_time, encoding) = read_media(path)?
     let pcm = "$scratch.pcm"
     defer { std.sys.Fs.remove(pcm) ?? () }
     let has_sound = media.audio.len() > 0 && media.audio[0].packets.len() > 0
@@ -156,8 +176,28 @@ pub fn open_source(path: str, scratch: str) -> Source needs { std.sys.Process, s
         peaks_start = first - media.video.seconds(media.video.packets[0].pts)
     }
     let cuts = cuts_of(media.video.packets.view_of())
-    Source { path: path.clone(), media: move media, cuts, peaks, peaks_start, start_time }
+    let gap = media.video.seconds(longest_gap(cuts.view_of()))
+    let exact = can_match(media.video, encoding) && is_mp4(path) && gap <= LONGEST_ENCODED && can_mix(path)
+    let marks = marks_of(media.video.packets.view_of(), cuts.view_of(), exact)
+    Source { path: path.clone(), media: move media, cuts, marks, exact, encoding: move encoding, peaks, peaks_start, start_time }
 }
+
+/// Whether pictures can be encoded to look like the rest of the track. ffmpeg joins files track by
+/// track, so the picture also has to come first.
+priv fn can_match(t: Track, e: Encoding) -> bool {
+    t.codec == "h264" && t.index == 0 && (t.pix_fmt == "yuv420p" || t.pix_fmt == "yuvj420p") && !e.interlaced && t.num == 1 && x264_profile(e) != ""
+}
+
+priv fn x264_profile(e: Encoding) -> str {
+    match e.profile {
+        "Constrained Baseline" | "Baseline" => "baseline"
+        "Main" => "main"
+        "High" => "high"
+        _ => ""
+    }
+}
+
+priv fn is_mp4(path: str) -> bool { match extension(path) { "mp4" | "mov" | "m4v" => true, _ => false } }
 
 /// H.264 and HEVC files also mark as keyframes some pictures that don't reset the decoder (open
 /// GOPs). Starting a piece there shows wrong or misordered frames after the join. These are the
@@ -212,87 +252,171 @@ priv fn read_peaks(pcm: str) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     peaks
 }
 
-/// Writes `pieces` of `src` to `out`, copying packets as they are, and then reads the new file back
-/// to check that it holds exactly those packets at exactly the planned times.
+/// Writes `pieces` of `src` to `out`, copying packets as they are and encoding only the pictures
+/// around a cut that can't be copied. Then it reads the new file back to check that it holds exactly
+/// the planned packets at exactly the planned times.
 pub fn build(src: Source, pieces: [Piece], out: str) needs { std.sys.Process, std.sys.Fs } fails { Problem } {
-    let p = plan(src.media, src.cuts.view_of(), pieces) catch { BadPieces {} => fail Problem { message: "That cut is not possible in this video." } }
-    // A whole number of seconds and of ticks, longer than the source, between two reads of it.
+    let p = plan(src.media, src.cuts.view_of(), src.marks.view_of(), pieces) catch { BadPieces {} => fail Problem { message: "That cut is not possible in this video." } }
+    let encoded: Vec<str> = []
+    let list = "$out.txt"
+    defer {
+        std.sys.Fs.remove(list) ?? ()
+        for e in encoded.clone() { std.sys.Fs.remove(e) ?? () }
+    }
+    let jobs: Vec<Vec<str>> = []
+    for i in 0..p.parts.len() {
+        if p.parts[i] is .Encoded { from, to } {
+            encoded.push("$out-$i.mp4")
+            jobs.push(encode_args(src, from, to, "$out-$i.mp4"))
+        }
+    }
+    if !jobs.is_empty() { let _ = run_together("ffmpeg", jobs)? }
+
+    // A whole number of seconds and of ticks, longer than any part, between the start of two parts.
     let unit = src.media.video.num
     let length = src.media.video.seconds(src.cuts[src.cuts.len() - 1].tick)
     for a in src.media.audio {
         unit = unit * a.num
         if a.packets.len() > 0 { length = std.num.max(length, a.seconds(a.packets[a.packets.len() - 1].pts)) }
     }
-    let pass_seconds = ((length + 10.0).to_i64() / unit + 1) * unit
+    let spacing = ((length + 10.0).to_i64() / unit + 1) * unit
 
-    let args: Vec<str> = ["-v", "error", "-y", "-copyts"]
-    let list = "$out.txt"
-    defer { std.sys.Fs.remove(list) ?? () }
-    if p.passes == 1 {
-        args.push("-i")
-        args.push(src.path.clone())
-    } else {
-        let text = "ffconcat version 1.0\n"
-        let quoted = src.path.replace("'", "'\\''")
-        for _ in 0..p.passes { text.push("file '$quoted'\nduration $pass_seconds\n") }
-        std.sys.write_text(list, text) catch { _ => fail cannot_write() }
-        for a in ["-f", "concat", "-safe", "0", "-auto_convert", "0", "-i", list.clone(), "-i", src.path.clone()] { args.push(a.clone()) }
-        for a in ["-map_metadata", "1", "-map_metadata:s:v:0", "1:s:${src.media.video.index}"] { args.push(a.clone()) }
-        for i in 0..src.media.audio.len() {
-            args.push("-map_metadata:s:a:$i")
-            args.push("1:s:${src.media.audio[i].index}")
+    // What ffmpeg takes as the zero of each part: where it starts reading or, if it reads from the
+    // beginning, the start time of the file.
+    let origins: Vec<f64> = []
+    let text = "ffconcat version 1.0\n"
+    for i in 0..p.parts.len() {
+        match p.parts[i] {
+            .Source { from, to } => {
+                text.push("file '${src.path.replace("'", "'\\''")}'\n")
+                let origin = src.start_time
+                // Other containers may have no index to jump with, so they are read whole.
+                if is_mp4(src.path) {
+                    let jump = (src.media.video.seconds(from) - MARGIN).to_i64() / unit * unit
+                    if jump > 0 {
+                        text.push("inpoint $jump\n")
+                        origin = jump.to_f64()
+                    }
+                    text.push("outpoint ${(src.media.video.seconds(to) + MARGIN).to_i64() + 1}\n")
+                }
+                origins.push(origin)
+            }
+            .Encoded { from: _, to: _ } => {
+                text.push("file '${"$out-$i.mp4".replace("'", "'\\''")}'\n")
+                origins.push(0.0)
+            }
         }
+        text.push("duration $spacing\n")
     }
-    add_track(mut args, "v:0", src, src.media.video, p.video.view_of(), p.passes, pass_seconds)
+    std.sys.write_text(list, text) catch { _ => fail cannot_write() }
+
+    let args: Vec<str> = []
+    for a in ["-v", "error", "-y", "-copyts", "-f", "concat", "-safe", "0", "-auto_convert", "0", "-i", list.clone(), "-i", src.path.clone()] { args.push(a.clone()) }
+    for a in ["-map_metadata", "1", "-map_metadata:s:v:0", "1:s:${src.media.video.index}"] { args.push(a.clone()) }
+    add_track(mut args, "v:0", src.media.video, p.video.view_of(), origins.view_of(), spacing)
+    let k: u64 = 0
     for i in 0..src.media.audio.len() {
-        if p.audio[i].len() > 0 { add_track(mut args, "a:$i", src, src.media.audio[i], p.audio[i].view_of(), p.passes, pass_seconds) }
+        if p.audio[i].len() == 0 { continue }
+        args.push("-map_metadata:s:a:$k")
+        args.push("1:s:${src.media.audio[i].index}")
+        add_track(mut args, "a:$k", src.media.audio[i], p.audio[i].view_of(), origins.view_of(), spacing)
+        k += 1
     }
     for a in ["-c", "copy", "-copyinkf", "-map_chapters", "-1", out.clone()] { args.push(a.clone()) }
     let _ = run("ffmpeg", args)?
+    if !encoded.is_empty() { add_settings(out, encoded.clone()) catch { BadMp4 {} => fail mismatch() } }
     check_result(src, p, out)?
+}
+
+/// Encodes the pictures shown from `from` until `to` with the source's own profile, level and
+/// picture order, so that players don't notice where they join. Their times start at zero.
+priv fn encode_args(src: Source, from: i64, to: i64, out: str) -> Vec<str> {
+    let t = src.media.video
+    let e = src.encoding
+    let args: Vec<str> = ["-v", "error", "-y", "-copyts", "-noautorotate"]
+    // Decoding has to begin at a reset.
+    let reset = src.cuts[0].tick
+    for c in src.cuts { if c.key && c.tick <= from { reset = c.tick } }
+    let jump = t.seconds(reset) - src.start_time - 0.05
+    if jump > 0.0 {
+        args.push("-ss")
+        args.push("${(jump * 1000.0).to_i64()}ms")
+    }
+    args.push("-i")
+    args.push(src.path.clone())
+    let order = if e.reorder == 0 || x264_profile(e) == "baseline" { "bframes=0" } else if e.reorder == 1 { "bframes=2:b-pyramid=none" } else { "bframes=3:b-pyramid=normal" }
+    let level = if e.level >= 10 { ":level=${e.level}" } else { "" }
+    for a in [
+        "-map", "0:0", "-vf", "trim=start_pts=$from:end_pts=$to,setpts=PTS-$from", "-fps_mode", "passthrough",
+        "-enc_time_base", "1:${t.den}", "-video_track_timescale", "${t.den}",
+        "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-g", "9999", "-pix_fmt", t.pix_fmt.clone(), "-profile:v", x264_profile(e),
+        "-x264-params", "sps-id=$OWN_SETTINGS:stitchable=1:open-gop=0:$order$level", "-map_metadata", "-1", out.clone(),
+    ] { args.push(a.clone()) }
+    args
 }
 
 priv fn cannot_write() -> Problem { Problem { message: "Could not write to the folder of the video. Check its permissions and free space." } }
 
-priv fn add_track(mut args: Vec<str>, name: str, src: Source, t: Track, runs: [Run], passes: u64, pass_seconds: i64) {
-    let ticks = t.den.to_f64() / t.num.to_f64()
-    // ffmpeg's joiner moves the file's start time to zero, so that much is added back.
-    let base = if passes > 1 { (src.start_time * ticks).round().to_i64() } else { 0 }
-    let moved: Vec<Run> = []
-    for r in runs { moved.push(Run { shift: r.shift + base, ..r }) }
+priv fn mismatch() -> Problem { Problem { message: "The new video did not match what you asked for, so it was discarded. The original is untouched." } }
+
+priv fn add_track(mut args: Vec<str>, name: str, t: Track, runs: [Run], origins: [f64], spacing: i64) {
+    let offsets: Vec<i64> = []
+    for i in 0..origins.len { offsets.push(i.to_i64() * spacing * t.den / t.num - (origins[i] * t.den.to_f64() / t.num.to_f64()).round().to_i64()) }
     args.push("-map")
     args.push("0:${t.index}")
     args.push("-bsf:$name")
-    args.push(filter(moved.view_of(), t.packets.len(), pass_seconds * t.den / t.num))
+    args.push(filter(runs, offsets.view_of()))
 }
 
 priv fn check_result(src: Source, p: Plan, out: str) needs { std.sys.Process } fails { Problem } {
-    let (got, _) = read_media(out)?
+    let (got, _, _) = read_media(out)?
+    let wanted = planned(src.media.video, p, p.video.view_of(), out)?
     // Matroska can't store negative times and moves every track by the same amount.
-    let first = p.video[0]
-    let wanted = src.media.video.seconds(src.media.video.packets[first.start].pts + first.shift)
-    let base = got.video.seconds(got.video.packets[0].pts) - wanted
-    let good = same_packets(src.media.video, p.video.view_of(), got.video, base)
+    let base = got.video.seconds(got.video.packets[0].pts) - src.media.video.seconds(wanted[0].pts)
+    let good = same_packets(src.media.video, wanted.view_of(), got.video, base)
     let k: u64 = 0
     for i in 0..p.audio.len() {
         if p.audio[i].len() == 0 { continue }
-        good = good && k < got.audio.len() && same_packets(src.media.audio[i], p.audio[i].view_of(), got.audio[k], base)
+        good = good && k < got.audio.len() && same_packets(src.media.audio[i], planned(src.media.audio[i], p, p.audio[i].view_of(), out)?.view_of(), got.audio[k], base)
         k += 1
     }
-    if !good { fail Problem { message: "The new video did not match what you asked for, so it was discarded. The original is untouched." } }
+    if !good { fail mismatch() }
 }
 
-priv fn same_packets(src: Track, runs: [Run], got: Track, base: f64) -> bool {
-    let n: u64 = 0
+/// The packets `runs` should give, with their new times.
+priv fn planned(t: Track, p: Plan, runs: [Run], out: str) -> Vec<Packet> needs { std.sys.Process } fails { Problem } {
+    let wanted: Vec<Packet> = []
     for r in runs {
-        for i in r.start..r.end {
-            if n >= got.packets.len() { return false }
-            let late = got.seconds(got.packets[n].pts) - src.seconds(src.packets[i].pts + r.shift) - base
-            if got.packets[n].size != src.packets[i].size || late.abs() > 0.002 { return false }
-            n += 1
+        match p.parts[r.part] {
+            .Source { from: _, to: _ } => {
+                for q in t.packets { if q.pts >= r.from && q.pts < r.to { wanted.push(Packet { pts: q.pts + r.shift, ..q }) } }
+            }
+            .Encoded { from, to } => {
+                let (made, _, _) = read_media("$out-${r.part}.mp4")?
+                // One picture for each one of the source, at the same moment.
+                let times: Vec<i64> = []
+                for q in t.packets { if q.pts >= from && q.pts < to { times.push(q.pts - from) } }
+                let others: Vec<i64> = []
+                for q in made.video.packets {
+                    others.push(q.pts)
+                    wanted.push(Packet { pts: q.pts + r.shift, ..q })
+                }
+                times.sort()
+                others.sort()
+                if times != others || made.video.den != t.den { fail mismatch() }
+            }
         }
     }
-    n == got.packets.len()
+    wanted
+}
+
+priv fn same_packets(src: Track, wanted: [Packet], got: Track, base: f64) -> bool {
+    if got.packets.len() != wanted.len { return false }
+    for i in 0..wanted.len {
+        let late = got.seconds(got.packets[i].pts) - src.seconds(wanted[i].pts) - base
+        if got.packets[i].size != wanted[i].size || late.abs() > 0.002 { return false }
+    }
+    true
 }
 
 /// Whether a browser can play the file as it is.
@@ -317,7 +441,7 @@ pub fn extension(path: str) -> str {
 }
 
 /// A light copy of `from` only for the preview, for formats browsers can't play. It is made from
-/// the finished cut, so it shows the real result; what gets saved is never re-encoded.
+/// the finished cut, so it shows the real result; what gets saved is the cut itself.
 pub fn make_proxy(from: str, out: str) needs { std.sys.Process } fails { Problem } {
     let _ = run("ffmpeg", ["-v", "error", "-y", "-i", from.clone(), "-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=-2:'min(720,ih)'", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24", "-g", "30", "-pix_fmt", "yuv420p", "-fps_mode", "passthrough", "-c:a", "aac", out.clone()])?
 }

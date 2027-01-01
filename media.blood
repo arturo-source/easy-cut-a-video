@@ -27,6 +27,15 @@ pub struct Media {
 
 pub fn Track.seconds(t: Track, ticks: i64) -> f64 { ticks.to_f64() * t.num.to_f64() / t.den.to_f64() }
 
+/// How an H.264 track was encoded, so that new pictures can be made to match.
+pub struct Encoding {
+    pub profile: str,
+    pub level: u64,
+    /// How many pictures a player holds back to put them in order.
+    pub reorder: u64,
+    pub interlaced: bool,
+}
+
 /// A place where the video can be split without re-encoding. `at` counts packets in file order and
 /// `tick` is the moment on screen. Every cut can end a piece; only a `key` cut can start one.
 @derive(Copy)
@@ -64,4 +73,41 @@ pub fn cuts_of(packets: [Packet]) -> Vec<Cut> {
     }
     cuts.push(Cut { at: n, tick: end, key: false })
     cuts
+}
+
+/// A place the person can choose as an edge: the moment a frame appears. Every mark can end a piece;
+/// only a `start` mark can begin one.
+@derive(Copy, Eq, Show)
+pub struct Mark {
+    pub tick: i64,
+    pub start: bool,
+}
+
+/// The marks of a video: every frame if the pictures around a cut can be encoded (`exact`), or else
+/// only the clean cuts.
+pub fn marks_of(packets: [Packet], cuts: [Cut], exact: bool) -> Vec<Mark> {
+    let marks: Vec<Mark> = []
+    if !exact {
+        for c in cuts { marks.push(Mark { tick: c.tick, start: c.key }) }
+        return marks
+    }
+    let ticks: Vec<i64> = []
+    for p in packets { if p.pts >= cuts[0].tick { ticks.push(p.pts) } }
+    ticks.sort()
+    for t in ticks { if marks.is_empty() || marks[marks.len() - 1].tick < t { marks.push(Mark { tick: t, start: true }) } }
+    marks.push(Mark { tick: cuts[cuts.len - 1].tick, start: false })
+    marks
+}
+
+/// The longest time between two places where the picture resets, in ticks.
+pub fn longest_gap(cuts: [Cut]) -> i64 {
+    let longest: i64 = 0
+    let last = cuts[0].tick
+    for i in 0..cuts.len {
+        if cuts[i].key || i + 1 == cuts.len {
+            longest = std.num.max(longest, cuts[i].tick - last)
+            last = cuts[i].tick
+        }
+    }
+    longest
 }

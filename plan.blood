@@ -1,31 +1,40 @@
-/// Turns the pieces the user wants into an exact list of packets to copy, each with its new time.
+/// Turns the pieces the user wants into an exact list of packets, each with its new time.
 namespace easycut
 
-/// Packets `[start, end)` of the video, in file order.
+/// Marks `[start, end)` of the source, as positions in its list of marks.
 @derive(Copy, Eq, Show, std.Json)
 pub struct Piece {
     pub start: u64,
     pub end: u64,
 }
 
-/// Packets `[start, end)` of one track, copied with `shift` ticks added to their times. Packets can
-/// only be dropped while reading, not reordered, so moving a piece back reads the source again:
-/// `pass` counts those reads and is the same for picture and sound, which keeps them together.
+/// What ffmpeg reads, one after another, to write the result. Times are ticks of the video.
+@derive(Copy, Eq, Show)
+pub enum Part {
+    /// The source, read at least from `from` to `to`.
+    Source { from: i64, to: i64 },
+    /// The pictures shown from `from` until `to`, encoded again.
+    Encoded { from: i64, to: i64 },
+}
+
+/// The packets of one track with times in `[from, to)`, copied with `shift` ticks added to them.
+/// `part` says where they are read from; the times in an encoded part begin at zero.
 @derive(Copy, Eq, Show)
 pub struct Run {
-    pub start: u64,
-    pub end: u64,
+    pub from: i64,
+    pub to: i64,
     pub shift: i64,
-    pub pass: u64,
+    pub part: u64,
 }
 
 pub struct Plan {
+    /// The first one is always the source, because ffmpeg takes the track's description from it.
+    pub parts: Vec<Part>,
     pub video: Vec<Run>,
     pub audio: Vec<Vec<Run>>,
-    pub passes: u64,
 }
 
-/// The pieces don't match the cuts this video allows.
+/// The pieces don't match the marks this video has.
 @derive(Copy, Eq, Show)
 pub struct BadPieces {}
 
@@ -35,48 +44,54 @@ priv struct Span {
     start: i64,
     end: i64,
     out: i64,
-    pass: u64,
+    part: u64,
 }
 
-pub fn plan(media: Media, cuts: [Cut], pieces: [Piece]) -> Plan fails { BadPieces } {
+/// Each piece is copied from its first reset to its last clean cut. The few pictures left at either
+/// side, if any, need others that are not there any more, so they are encoded again.
+pub fn plan(media: Media, cuts: [Cut], marks: [Mark], pieces: [Piece]) -> Plan fails { BadPieces } {
     if pieces.len == 0 { fail BadPieces {} }
+    let parts: Vec<Part> = []
     let video: Vec<Run> = []
     let spans: Vec<Span> = []
     let out: i64 = 0
-    let pass: u64 = 0
-    for k in 0..pieces.len {
-        let p = pieces[k]
-        if k > 0 && p.start < pieces[k - 1].end { pass += 1 }
-        let a = find_cut(cuts, p.start) ?? fail BadPieces {}
-        let b = find_cut(cuts, p.end) ?? fail BadPieces {}
-        if !a.key || a.at >= b.at { fail BadPieces {} }
-        let shift = out - a.tick
-        // Only the very first keyframe of a file can have frames shown before it: they refer to
-        // pictures that were already missing from the source, so they are left out.
-        let next = a.at + 1
-        while next < b.at && media.video.packets[next].pts < a.tick { next += 1 }
-        if next == a.at + 1 {
-            video.push(Run { start: a.at, end: b.at, shift, pass })
-        } else {
-            video.push(Run { start: a.at, end: a.at + 1, shift, pass })
-            if next < b.at { video.push(Run { start: next, end: b.at, shift, pass }) }
+    for p in pieces {
+        if p.start >= p.end || p.end >= marks.len || !marks[p.start].start { fail BadPieces {} }
+        let a = marks[p.start].tick
+        let b = marks[p.end].tick
+        let resume = b
+        for c in cuts { if c.key && c.tick >= a { resume = std.num.min(c.tick, b); break } }
+        let stop = resume
+        for c in cuts { if c.tick > b { break }; if c.tick > stop { stop = c.tick } }
+        // Nothing to copy: the whole piece falls between two resets.
+        if resume == stop { resume = b; stop = b }
+        if resume > a {
+            if parts.is_empty() { parts.push(.Source { from: 0, to: 0 }) }
+            parts.push(.Encoded { from: a, to: resume })
+            video.push(Run { from: 0, to: resume - a, shift: out, part: parts.len() - 1 })
         }
-        spans.push(Span { start: a.tick, end: b.tick, out, pass })
-        out += b.tick - a.tick
+        // Packets can only be dropped while reading, not reordered, so going back in the source
+        // means reading it again. This part also gives the sound of the whole piece.
+        let again = true
+        if !parts.is_empty() && resume == a {
+            let last = parts.len() - 1
+            if parts[last] is .Source { from, to } {
+                if a >= to { parts[last] = .Source { from: if from == 0 && to == 0 { a } else { from }, to: b }; again = false }
+            }
+        }
+        if again { parts.push(.Source { from: a, to: b }) }
+        let part = parts.len() - 1
+        if stop > resume { video.push(Run { from: resume, to: stop, shift: out - a, part }) }
+        if b > stop {
+            parts.push(.Encoded { from: stop, to: b })
+            video.push(Run { from: 0, to: b - stop, shift: out + stop - a, part: parts.len() - 1 })
+        }
+        spans.push(Span { start: a, end: b, out, part })
+        out += b - a
     }
     let audio: Vec<Vec<Run>> = []
     for t in media.audio { audio.push(plan_audio(media.video, t, spans.view_of())) }
-    Plan { video, audio, passes: pass + 1 }
-}
-
-priv fn find_cut(cuts: [Cut], at: u64) -> Option<Cut> {
-    let lo: u64 = 0
-    let hi = cuts.len
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2
-        if cuts[mid].at < at { lo = mid + 1 } else { hi = mid }
-    }
-    if lo < cuts.len && cuts[lo].at == at { .Some(cuts[lo]) } else { .None }
+    Plan { parts, video, audio }
 }
 
 /// Audio packets last about 21 ms and can't be split, so each piece of sound is a little longer or
@@ -109,27 +124,26 @@ priv fn plan_audio(video: Track, track: Track, spans: [Span]) -> Vec<Run> {
         let last = first
         while last < ps.len() && 2 * (ps[last].pts + shift) + ps[last].dur <= 2 * stop { last += 1 }
         if last > first {
-            runs.push(Run { start: first, end: last, shift, pass: s.pass })
+            runs.push(Run { from: ps[first].pts, to: ps[last - 1].pts + 1, shift, part: s.part })
             written = .Some(ps[last - 1].pts + ps[last - 1].dur + shift)
         }
     }
     runs
 }
 
-/// The ffmpeg bitstream filter that keeps exactly `runs` and moves them to their new times.
-/// `total` is the packets in the track and `pass_ticks` how far apart two reads of the source are.
-pub fn filter(runs: [Run], total: u64, pass_ticks: i64) -> str {
+/// The ffmpeg bitstream filter that keeps exactly `runs` and moves them to their new times. In what
+/// ffmpeg reads, the times of part `i` are `offsets[i]` ticks later than in the part itself.
+pub fn filter(runs: [Run], offsets: [i64]) -> str {
     let keep = "0"
     let moved = ""
-    let kept: u64 = 0
     let before: i64 = 0
     for r in runs {
-        let skipped = r.pass * total
-        keep.push("+between(n,${skipped + r.start},${skipped + r.end - 1})")
-        let delta = r.shift - r.pass.to_i64() * pass_ticks
-        moved.push("+gte(N,$kept)*(${delta - before})")
+        let offset = offsets[r.part]
+        keep.push("+between(pts,${r.from + offset},${r.to + offset - 1})")
+        let delta = r.shift - offset
+        moved.push("+gte(PTS,${r.from + offset})*(${delta - before})")
         before = delta
-        kept += r.end - r.start
     }
-    "noise=drop='not($keep)',setts=pts='PTS$moved':dts='DTS$moved'"
+    // Decoding times only have to go up, also where two parts meet.
+    "noise=drop='not($keep)',setts=pts='PTS$moved':dts='max(DTS$moved,PREV_OUTDTS+1)'"
 }

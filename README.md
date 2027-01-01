@@ -2,7 +2,8 @@
 
 # Easy Cut
 
-Cut a piece out of a finished video, or move it somewhere else, **without re-encoding**. Open the
+Cut a piece out of a finished video, or move it somewhere else, **at any frame and without re-encoding
+the rest**. Open the
 video, watch it (at ×2 if you like), mark the piece on the sound and save. No clip library, no tracks.
 
 Built with [Blood](https://github.com/anomalyco/blood) and ffmpeg. The window is a page served by the
@@ -57,15 +58,18 @@ blood build -o easycut
 | Ctrl+S | save |
 | Ctrl+wheel | zoom the sound |
 
-## Where you can cut
+## How a cut works
 
-Without re-encoding, a video can only *resume* at a keyframe. So:
+A compressed video only holds a whole picture now and then (a keyframe); the frames in between just say
+what changes. After a cut, the picture can't simply resume between two keyframes, so the frames **from
+your cut to the next keyframe are encoded again**, at high quality and with the settings of the
+original. Everything else is copied bit by bit.
 
-- the **start** of the piece you remove is accurate to a few frames at most;
-- its **end** snaps to the nearest ▲ mark, and to move a piece both of its edges go on marks.
-
-How often there is a mark depends on the export. If they are far apart, ask for a **keyframe every
-second or less** and **closed GOPs**: that is all it takes to cut finely.
+This needs an MP4 or MOV with ordinary H.264 picture (8-bit 4:2:0, progressive), which is what nearly
+every export is. With other videos (HEVC, ProRes, VP9, MKV, or 30 seconds without a keyframe) nothing is
+encoded: pieces can only end at the ▲ marks that appear under the sound, and to be moved they also have to
+start at one. If the marks are far apart, ask for an export with a **keyframe every second or less** and
+**closed GOPs**.
 
 ## Why it stays in sync
 
@@ -82,7 +86,8 @@ Only the picture and the sound tracks are kept; subtitles and chapters are not.
 ## Development
 
 `media.blood` reads the packets and finds the possible cuts, `plan.blood` decides what is copied and
-when it plays, `ffmpeg.blood` runs it and checks it, `main.blood` is the server and `web/` the interface.
+when it plays, `ffmpeg.blood` runs it and checks it, `mp4.blood` lets copied and encoded frames share a
+track, `main.blood` is the server and `web/` the interface.
 
 ```sh
 blood test                # logic

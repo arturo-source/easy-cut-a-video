@@ -1,4 +1,4 @@
-/// Easy Cut: remove or move a piece of a finished video without re-encoding it.
+/// Easy Cut: remove or move a piece of a finished video without re-encoding the rest.
 ///
 /// A small web server on this computer only. The page in `web/` is the interface; every edit
 /// writes the real result to a hidden file beside the source, and that same file is what the
@@ -50,10 +50,11 @@ priv struct BuildRequest { pieces: Vec<Piece> }
 @derive(std.Json)
 priv struct Info {
     name: str,
-    /// Every cut: its packet position, its second on screen, and which of them are keyframes.
-    at: Vec<u64>,
+    /// The second of every mark, and which marks can start a piece.
     time: Vec<f64>,
     keys: Vec<u64>,
+    /// Whether every frame is a mark.
+    exact: bool,
     peaks_start: f64,
     light_preview: bool,
 }
@@ -187,17 +188,15 @@ priv fn info(now: Session) -> http.Response {
     let first = src.cuts[0].tick
     let out = Info {
         name: std.path.file_name_in(std.path.host_flavor(), src.path) ?? src.path.clone(),
-        at: [],
         time: [],
         keys: [],
+        exact: src.exact,
         peaks_start: src.peaks_start,
         light_preview: !is_playable(src),
     }
-    for i in 0..src.cuts.len() {
-        let c = src.cuts[i]
-        out.at.push(c.at)
-        out.time.push(src.media.video.seconds(c.tick - first))
-        if c.key { out.keys.push(i) }
+    for i in 0..src.marks.len() {
+        out.time.push(src.media.video.seconds(src.marks[i].tick - first))
+        if src.marks[i].start { out.keys.push(i) }
     }
     http.Response.json(200, out)
 }

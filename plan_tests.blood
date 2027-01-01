@@ -34,34 +34,70 @@ test "a keyframe followed by frames shown before it is not a cut" {
     assert keys == [0]
 }
 
-test "a piece can't start between keyframes" {
+test "a piece can't start between resets unless any frame is a mark" {
     let media = Media { video: simple_video(100, 10), audio: [] }
     let cuts = cuts_of(media.video.packets.view_of())
-    let bad = try { let _ = plan(media, cuts.view_of(), [Piece { start: 5, end: 20 }])?; false } catch { BadPieces {} => true }
+    let marks = marks_of(media.video.packets.view_of(), cuts.view_of(), false)
+    let bad = try { let _ = plan(media, cuts.view_of(), marks.view_of(), [Piece { start: 5, end: 20 }])?; false } catch { BadPieces {} => true }
     assert bad
 }
 
-test "sound never drifts more than half a packet, whatever the cuts" (seed: u64, mut random: std.Tape) {
-    let media = Media { video: simple_video(3000, 5), audio: [aac(5700)] }
+test "only the pictures before the next reset are encoded" {
+    let media = Media { video: simple_video(100, 10), audio: [] }
     let cuts = cuts_of(media.video.packets.view_of())
+    let marks = marks_of(media.video.packets.view_of(), cuts.view_of(), true)
+    let p = plan(media, cuts.view_of(), marks.view_of(), [Piece { start: 0, end: 13 }, Piece { start: 27, end: 50 }, Piece { start: 61, end: 64 }])?
+    assert p.parts == [
+        .Source { from: 0, to: 520 },
+        .Encoded { from: 1080, to: 1200 },
+        .Source { from: 1080, to: 2000 },
+        .Encoded { from: 2440, to: 2560 },
+        .Source { from: 2440, to: 2560 },
+    ]
+    assert p.video == [
+        Run { from: 0, to: 520, shift: 0, part: 0 },
+        Run { from: 0, to: 120, shift: 520, part: 1 },
+        Run { from: 1200, to: 2000, shift: -560, part: 2 },
+        Run { from: 0, to: 120, shift: 1440, part: 3 },
+    ]
+}
+
+test "a piece that ends where later pictures are needed has its last ones encoded" {
+    // Shown order 0 1 2 3 4 5, stored as I0 P2 B1 P4 B3 P5.
+    let shown: Vec<i64> = [0, 2, 1, 4, 3, 5]
+    let packets: Vec<Packet> = []
+    for i in 0..shown.len() { packets.push(Packet { pts: shown[i], dur: 1, size: 1, key: i == 0 }) }
+    let cuts = cuts_of(packets.view_of())
+    let marks = marks_of(packets.view_of(), cuts.view_of(), true)
+    let media = Media { video: Track { packets, ..simple_video(1, 1) }, audio: [] }
+    let p = plan(media, cuts.view_of(), marks.view_of(), [Piece { start: 0, end: 4 }])?
+    assert p.parts == [.Source { from: 0, to: 4 }, .Encoded { from: 3, to: 4 }]
+    assert p.video == [Run { from: 0, to: 3, shift: 0, part: 0 }, Run { from: 0, to: 1, shift: 3, part: 1 }]
+}
+
+test "sound never drifts more than half a packet, whatever the cuts" (seed: u64, mut random: std.Tape) {
+    let media = Media { video: simple_video(3000, 50), audio: [aac(5700)] }
+    let cuts = cuts_of(media.video.packets.view_of())
+    let marks = marks_of(media.video.packets.view_of(), cuts.view_of(), true)
     let pieces: Vec<Piece> = []
     for _ in 0..(1 + random.pick(40)) {
-        let start = random.pick(590) * 5
+        let start = random.pick(2950)
         pieces.push(Piece { start, end: start + 1 + random.pick(40) })
     }
-    let p = plan(media, cuts.view_of(), pieces.view_of())?
-    let sound = media.audio[0]
+    let p = plan(media, cuts.view_of(), marks.view_of(), pieces.view_of())?
     let written: Option<i64> = .None
     for r in p.audio[0] {
-        let begin = sound.packets[r.start].pts + r.shift
-        if written is .Some(at) { assert begin == at }
-        written = .Some(sound.packets[r.end - 1].pts + 1024 + r.shift)
-        // The picture of the same piece says how far the sound should have moved.
-        let source_ms = sound.packets[r.start].pts.to_f64() / 48.0
+        if written is .Some(at) { assert r.from + r.shift == at }
+        written = .Some(r.to - 1 + 1024 + r.shift)
+        // The pieces with this stretch of sound say how far it should have moved.
         let off = 1.0e9
-        for v in p.video {
-            let inside = source_ms >= v.start.to_f64() * 40.0 - 50.0 && source_ms <= v.end.to_f64() * 40.0 + 50.0
-            if inside { off = std.num.min(off, (r.shift.to_f64() / 48.0 - v.shift.to_f64()).abs()) }
+        let out: i64 = 0
+        for q in pieces {
+            let a = q.start.to_i64() * 40
+            let b = q.end.to_i64() * 40
+            let source_ms = r.from.to_f64() / 48.0
+            if source_ms >= a.to_f64() - 50.0 && source_ms <= b.to_f64() + 50.0 { off = std.num.min(off, (r.shift.to_f64() / 48.0 - (out - a).to_f64()).abs()) }
+            out += b - a
         }
         assert off <= 10.7
     }
@@ -70,8 +106,10 @@ test "sound never drifts more than half a packet, whatever the cuts" (seed: u64,
 test "moving a piece back reads the source again" {
     let media = Media { video: simple_video(30, 10), audio: [] }
     let cuts = cuts_of(media.video.packets.view_of())
-    let p = plan(media, cuts.view_of(), [Piece { start: 10, end: 30 }, Piece { start: 0, end: 10 }])?
-    assert p.passes == 2
-    assert p.video[1] == Run { start: 0, end: 10, shift: 800, pass: 1 }
-    assert filter(p.video.view_of(), 30, 60000) == "noise=drop='not(0+between(n,10,29)+between(n,30,39))',setts=pts='PTS+gte(N,0)*(-400)+gte(N,20)*(-58800)':dts='DTS+gte(N,0)*(-400)+gte(N,20)*(-58800)'"
+    let marks = marks_of(media.video.packets.view_of(), cuts.view_of(), false)
+    // The video is its own clock here: marks 10 and 0 are resets.
+    let p = plan(media, cuts.view_of(), marks.view_of(), [Piece { start: 10, end: 30 }, Piece { start: 0, end: 10 }])?
+    assert p.parts == [.Source { from: 400, to: 1200 }, .Source { from: 0, to: 400 }]
+    assert p.video == [Run { from: 400, to: 1200, shift: -400, part: 0 }, Run { from: 0, to: 400, shift: 800, part: 1 }]
+    assert filter(p.video.view_of(), [0, 60000]) == "noise=drop='not(0+between(pts,400,1199)+between(pts,60000,60399))',setts=pts='PTS+gte(PTS,400)*(-400)+gte(PTS,60000)*(-58800)':dts='max(DTS+gte(PTS,400)*(-400)+gte(PTS,60000)*(-58800),PREV_OUTDTS+1)'"
 }
