@@ -1,0 +1,77 @@
+namespace easycut
+
+/// `n` frames at 25 fps (40 ticks of 1 ms), a keyframe every `gop`, no reordering.
+priv fn simple_video(n: u64, gop: u64) -> Track {
+    let packets: Vec<Packet> = []
+    for i in 0..n { packets.push(Packet { pts: i.to_i64() * 40, dur: 40, size: 1, key: i % gop == 0 }) }
+    Track { index: 0, codec: "h264", pix_fmt: "yuv420p", num: 1, den: 1000, packets }
+}
+
+/// AAC at 48 kHz: packets of 1024 samples, the first one before time zero.
+priv fn aac(n: u64) -> Track {
+    let packets: Vec<Packet> = []
+    for i in 0..n { packets.push(Packet { pts: i.to_i64() * 1024 - 1024, dur: 1024, size: 1, key: true }) }
+    Track { index: 1, codec: "aac", pix_fmt: "", num: 1, den: 48000, packets }
+}
+
+test "with B-frames only positions that leave no hole are cuts" {
+    // Shown order 0 1 2 3 4, stored as I0 P2 B1 P4 B3, then a keyframe.
+    let shown: Vec<i64> = [0, 2, 1, 4, 3, 5]
+    let packets: Vec<Packet> = []
+    for i in 0..shown.len() { packets.push(Packet { pts: shown[i], dur: 1, size: 1, key: i == 0 || i == 5 }) }
+    let cuts = cuts_of(packets.view_of())
+    let ats = cuts.map { c => c.at }
+    let keys = cuts.filter { c => c.key }.map { c => c.at }
+    assert ats == [0, 1, 3, 5, 6]
+    assert keys == [0, 5]
+}
+
+test "a keyframe followed by frames shown before it is not a cut" {
+    let shown: Vec<i64> = [0, 1, 4, 2, 3, 5]
+    let packets: Vec<Packet> = []
+    for i in 0..shown.len() { packets.push(Packet { pts: shown[i], dur: 1, size: 1, key: i == 0 || i == 2 }) }
+    let keys = cuts_of(packets.view_of()).filter { c => c.key }.map { c => c.at }
+    assert keys == [0]
+}
+
+test "a piece can't start between keyframes" {
+    let media = Media { video: simple_video(100, 10), audio: [] }
+    let cuts = cuts_of(media.video.packets.view_of())
+    let bad = try { let _ = plan(media, cuts.view_of(), [Piece { start: 5, end: 20 }])?; false } catch { BadPieces {} => true }
+    assert bad
+}
+
+test "sound never drifts more than half a packet, whatever the cuts" (seed: u64, mut random: std.Tape) {
+    let media = Media { video: simple_video(3000, 5), audio: [aac(5700)] }
+    let cuts = cuts_of(media.video.packets.view_of())
+    let pieces: Vec<Piece> = []
+    for _ in 0..(1 + random.pick(40)) {
+        let start = random.pick(590) * 5
+        pieces.push(Piece { start, end: start + 1 + random.pick(40) })
+    }
+    let p = plan(media, cuts.view_of(), pieces.view_of())?
+    let sound = media.audio[0]
+    let written: Option<i64> = .None
+    for r in p.audio[0] {
+        let begin = sound.packets[r.start].pts + r.shift
+        if written is .Some(at) { assert begin == at }
+        written = .Some(sound.packets[r.end - 1].pts + 1024 + r.shift)
+        // The picture of the same piece says how far the sound should have moved.
+        let source_ms = sound.packets[r.start].pts.to_f64() / 48.0
+        let off = 1.0e9
+        for v in p.video {
+            let inside = source_ms >= v.start.to_f64() * 40.0 - 50.0 && source_ms <= v.end.to_f64() * 40.0 + 50.0
+            if inside { off = std.num.min(off, (r.shift.to_f64() / 48.0 - v.shift.to_f64()).abs()) }
+        }
+        assert off <= 10.7
+    }
+}
+
+test "moving a piece back reads the source again" {
+    let media = Media { video: simple_video(30, 10), audio: [] }
+    let cuts = cuts_of(media.video.packets.view_of())
+    let p = plan(media, cuts.view_of(), [Piece { start: 10, end: 30 }, Piece { start: 0, end: 10 }])?
+    assert p.passes == 2
+    assert p.video[1] == Run { start: 0, end: 10, shift: 800, pass: 1 }
+    assert filter(p.video.view_of(), 30, 60000) == "noise=drop='not(0+between(n,10,29)+between(n,30,39))',setts=pts='PTS+gte(N,0)*(-400)+gte(N,20)*(-58800)':dts='DTS+gte(N,0)*(-400)+gte(N,20)*(-58800)'"
+}

@@ -1,0 +1,67 @@
+/// What the source file holds: its tracks, every packet in them, and where it can be cut.
+namespace easycut
+
+/// One compressed packet, with times in ticks of its track's time base.
+@derive(Copy)
+pub struct Packet {
+    pub pts: i64,
+    pub dur: i64,
+    pub size: u64,
+    pub key: bool,
+}
+
+pub struct Track {
+    pub index: u64,
+    pub codec: str,
+    pub pix_fmt: str,
+    /// Seconds per tick, as `num / den`.
+    pub num: i64,
+    pub den: i64,
+    pub packets: Vec<Packet>,
+}
+
+pub struct Media {
+    pub video: Track,
+    pub audio: Vec<Track>,
+}
+
+pub fn Track.seconds(t: Track, ticks: i64) -> f64 { ticks.to_f64() * t.num.to_f64() / t.den.to_f64() }
+
+/// A place where the video can be split without re-encoding. `at` counts packets in file order and
+/// `tick` is the moment on screen. Every cut can end a piece; only a `key` cut can start one.
+@derive(Copy)
+pub struct Cut {
+    pub at: u64,
+    pub tick: i64,
+    pub key: bool,
+}
+
+/// Every clean cut of `packets`, which are in file (decoding) order, first and last included.
+///
+/// Frames are stored in a different order than they are shown, so stopping after an arbitrary
+/// packet would leave holes. A position is clean only when everything before it is shown before
+/// everything after it. Keyframes that fail that (open GOPs) are never offered.
+pub fn cuts_of(packets: [Packet]) -> Vec<Cut> {
+    let n = packets.len
+    if n == 0 { return [] }
+    // earliest[i]: the first moment shown by any packet from i on.
+    let earliest: Vec<i64> = Vec.filled(n, packets[n - 1].pts)
+    for back in 1..n {
+        let i = n - 1 - back
+        earliest[i] = std.num.min(earliest[i + 1], packets[i].pts)
+    }
+    let cuts: Vec<Cut> = [Cut { at: 0, tick: packets[0].pts, key: true }]
+    let latest = packets[0].pts
+    let end = packets[0].pts + packets[0].dur
+    for i in 1..n {
+        if latest < earliest[i] {
+            cuts.push(Cut { at: i, tick: earliest[i], key: packets[i].key && packets[i].pts == earliest[i] })
+        }
+        if packets[i].pts > latest {
+            latest = packets[i].pts
+            end = latest + packets[i].dur
+        }
+    }
+    cuts.push(Cut { at: n, tick: end, key: false })
+    cuts
+}

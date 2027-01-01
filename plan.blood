@@ -1,0 +1,135 @@
+/// Turns the pieces the user wants into an exact list of packets to copy, each with its new time.
+namespace easycut
+
+/// Packets `[start, end)` of the video, in file order.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Piece {
+    pub start: u64,
+    pub end: u64,
+}
+
+/// Packets `[start, end)` of one track, copied with `shift` ticks added to their times. Packets can
+/// only be dropped while reading, not reordered, so moving a piece back reads the source again:
+/// `pass` counts those reads and is the same for picture and sound, which keeps them together.
+@derive(Copy, Eq, Show)
+pub struct Run {
+    pub start: u64,
+    pub end: u64,
+    pub shift: i64,
+    pub pass: u64,
+}
+
+pub struct Plan {
+    pub video: Vec<Run>,
+    pub audio: Vec<Vec<Run>>,
+    pub passes: u64,
+}
+
+/// The pieces don't match the cuts this video allows.
+@derive(Copy, Eq, Show)
+pub struct BadPieces {}
+
+/// A piece of video on both clocks: source ticks, and where it starts in the result.
+@derive(Copy)
+priv struct Span {
+    start: i64,
+    end: i64,
+    out: i64,
+    pass: u64,
+}
+
+pub fn plan(media: Media, cuts: [Cut], pieces: [Piece]) -> Plan fails { BadPieces } {
+    if pieces.len == 0 { fail BadPieces {} }
+    let video: Vec<Run> = []
+    let spans: Vec<Span> = []
+    let out: i64 = 0
+    let pass: u64 = 0
+    for k in 0..pieces.len {
+        let p = pieces[k]
+        if k > 0 && p.start < pieces[k - 1].end { pass += 1 }
+        let a = find_cut(cuts, p.start) ?? fail BadPieces {}
+        let b = find_cut(cuts, p.end) ?? fail BadPieces {}
+        if !a.key || a.at >= b.at { fail BadPieces {} }
+        let shift = out - a.tick
+        // Only the very first keyframe of a file can have frames shown before it: they refer to
+        // pictures that were already missing from the source, so they are left out.
+        let next = a.at + 1
+        while next < b.at && media.video.packets[next].pts < a.tick { next += 1 }
+        if next == a.at + 1 {
+            video.push(Run { start: a.at, end: b.at, shift, pass })
+        } else {
+            video.push(Run { start: a.at, end: a.at + 1, shift, pass })
+            if next < b.at { video.push(Run { start: next, end: b.at, shift, pass }) }
+        }
+        spans.push(Span { start: a.tick, end: b.tick, out, pass })
+        out += b.tick - a.tick
+    }
+    let audio: Vec<Vec<Run>> = []
+    for t in media.audio { audio.push(plan_audio(media.video, t, spans.view_of())) }
+    Plan { video, audio, passes: pass + 1 }
+}
+
+priv fn find_cut(cuts: [Cut], at: u64) -> Option<Cut> {
+    let lo: u64 = 0
+    let hi = cuts.len
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if cuts[mid].at < at { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < cuts.len && cuts[lo].at == at { .Some(cuts[lo]) } else { .None }
+}
+
+/// Audio packets last about 21 ms and can't be split, so each piece of sound is a little longer or
+/// shorter than its piece of video. Copying each piece on its own adds those differences up, which
+/// is how lossless cutters drift. Here every piece is measured against the video's clock instead:
+/// it takes the packet closest to where the sound already written ends, and stops at the packet
+/// closest to where the picture ends. The error is at most half a packet however many cuts there are.
+priv fn plan_audio(video: Track, track: Track, spans: [Span]) -> Vec<Run> {
+    let runs: Vec<Run> = []
+    let ps = track.packets
+    // End of the sound written so far, in audio ticks of the result.
+    let written: Option<i64> = .None
+    for s in spans {
+        let offset = video.seconds(s.out) - video.seconds(s.start)
+        let ideal_shift = (offset * track.den.to_f64() / track.num.to_f64()).round().to_i64()
+        let first: u64 = 0
+        let shift = ideal_shift
+        match written {
+            .None => {
+                // One packet of lead-in before time zero, which decoders need and players skip.
+                while first + 1 < ps.len() && ps[first + 1].pts + ps[first + 1].dur + shift <= 0 { first += 1 }
+            }
+            .Some(at) => {
+                while first < ps.len() && 2 * (ps[first].pts + ideal_shift) + ps[first].dur < 2 * at { first += 1 }
+                // Follow on with no gap, unless the source itself is silent here.
+                if first < ps.len() && ps[first].pts + ideal_shift - at < ps[first].dur { shift = at - ps[first].pts }
+            }
+        }
+        let stop = (video.seconds(s.out + s.end - s.start) * track.den.to_f64() / track.num.to_f64()).round().to_i64()
+        let last = first
+        while last < ps.len() && 2 * (ps[last].pts + shift) + ps[last].dur <= 2 * stop { last += 1 }
+        if last > first {
+            runs.push(Run { start: first, end: last, shift, pass: s.pass })
+            written = .Some(ps[last - 1].pts + ps[last - 1].dur + shift)
+        }
+    }
+    runs
+}
+
+/// The ffmpeg bitstream filter that keeps exactly `runs` and moves them to their new times.
+/// `total` is the packets in the track and `pass_ticks` how far apart two reads of the source are.
+pub fn filter(runs: [Run], total: u64, pass_ticks: i64) -> str {
+    let keep = "0"
+    let moved = ""
+    let kept: u64 = 0
+    let before: i64 = 0
+    for r in runs {
+        let skipped = r.pass * total
+        keep.push("+between(n,${skipped + r.start},${skipped + r.end - 1})")
+        let delta = r.shift - r.pass.to_i64() * pass_ticks
+        moved.push("+gte(N,$kept)*(${delta - before})")
+        before = delta
+        kept += r.end - r.start
+    }
+    "noise=drop='not($keep)',setts=pts='PTS$moved':dts='DTS$moved'"
+}

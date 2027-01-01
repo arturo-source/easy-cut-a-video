@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Easy Cut</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<section id="start">
+  <h1>Easy Cut</h1>
+  <p>Quita un trozo de un vídeo ya terminado, sin perder calidad.</p>
+  <button id="choose" class="main">Abrir un vídeo</button>
+  <form id="by-path">
+    <label for="path">o pega aquí la ruta del archivo</label>
+    <div><input id="path" placeholder="/home/yo/Vídeos/final.mp4" autocomplete="off"><button>Abrir</button></div>
+  </form>
+</section>
+
+<section id="editor" hidden>
+  <header>
+    <button id="another">Abrir otro</button>
+    <strong id="name"></strong>
+    <button id="undo" title="Ctrl+Z">Deshacer</button>
+    <button id="redo" title="Ctrl+Mayús+Z">Rehacer</button>
+    <button id="save" class="main" title="Ctrl+S">Guardar vídeo</button>
+  </header>
+  <p id="notice" hidden></p>
+  <div id="screen"><video id="video" playsinline preload="auto"></video></div>
+  <div id="transport">
+    <button id="play" title="Espacio">▶ Reproducir</button>
+    <span id="clock"></span>
+    <span class="gap"></span>
+    <span id="speeds" role="group" aria-label="Velocidad de reproducción. No cambia el vídeo guardado">
+      <span class="quiet">Ver a</span>
+      <button data-speed="1">×1</button><button data-speed="1.5">×1,5</button><button data-speed="2">×2</button>
+    </span>
+    <span role="group" aria-label="Zoom del sonido">
+      <button id="zoom-out" title="Ver más tiempo">−</button><button id="zoom-in" title="Ver con más detalle">+</button>
+    </span>
+  </div>
+  <canvas id="detail" tabindex="0" aria-label="Sonido del vídeo. Arrastra para elegir un trozo"></canvas>
+  <canvas id="overview" aria-label="Vídeo completo. Pulsa para ir a un punto"></canvas>
+  <div id="actions">
+    <div id="no-selection">
+      <span>Arrastra sobre el sonido para elegir un trozo, o pulsa estos botones mientras lo ves:</span>
+      <button id="mark-start" title="Tecla I">Empieza aquí</button>
+      <button id="mark-end" title="Tecla O">Acaba aquí</button>
+    </div>
+    <div id="selection" hidden>
+      <span class="edge">Empieza <button data-nudge="a,-1" title="Un poco antes">◀</button><b id="sel-a"></b><button data-nudge="a,1" title="Un poco después">▶</button></span>
+      <span class="edge">Acaba <button data-nudge="b,-1" title="Marca anterior">◀</button><b id="sel-b"></b><button data-nudge="b,1" title="Marca siguiente">▶</button></span>
+      <span id="sel-length" class="quiet"></span>
+      <span class="gap"></span>
+      <button id="hear">Ver el trozo</button>
+      <button id="move">Mover…</button>
+      <button id="remove" class="danger" title="Supr">Quitar trozo</button>
+      <button id="cancel" title="Esc">Cancelar</button>
+    </div>
+    <div id="placing" hidden>
+      <span>¿Dónde lo pongo? Pulsa en una marca del sonido o de la barra de abajo, o bien:</span>
+      <button id="to-start">Al principio</button>
+      <button id="to-end">Al final</button>
+      <button id="cancel-move" title="Esc">Cancelar</button>
+    </div>
+  </div>
+  <p id="hint" class="quiet" role="status"></p>
+</section>
+
+<div id="busy" hidden><div><span class="spinner"></span><span id="busy-text"></span></div></div>
+<div id="toast" role="alert" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
