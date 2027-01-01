@@ -17,12 +17,14 @@ Player::Player(QWidget *parent)
     if (!m_mpv)
         qFatal("libmpv could not start. LC_NUMERIC has to be \"C\".");
     const std::pair<const char *, const char *> options[] = {
-        {"vo", "libmpv"}, {"hwdec", "auto-copy-safe"}, {"pause", "yes"}, {"keep-open", "yes"}, {"hr-seek", "yes"}, {"osd-level", "0"},
+        {"vo", "libmpv"}, {"pause", "yes"}, {"keep-open", "yes"}, {"hr-seek", "yes"}, {"osd-level", "0"},
         // Each frame is asked for when it is due, not earlier to wait for its moment while drawing.
         {"video-timing-offset", "0"},
         {"sid", "no"}, {"audio-display", "no"}, {"audio-pitch-correction", "yes"}, {"config", "no"}, {"load-scripts", "no"},
         {"input-default-bindings", "no"}, {"input-vo-keyboard", "no"}, {"terminal", "no"}, {"ytdl", "no"}, {"audio-client-name", "Easy Cut"},
     };
+    // The video is decoded without the graphics card, which is its default: fast enough for 4K at
+    // double speed, and it doesn't depend on how each card and driver take a cut.
     for (const auto &[name, value] : options)
         mpv_set_option_string(m_mpv, name, value);
     // Without a sound card the video still has to play at its speed.
@@ -167,6 +169,9 @@ void Player::setPaused(bool paused)
 {
     int flag = paused;
     mpv_set_property(m_mpv, "pause", MPV_FORMAT_FLAG, &flag);
+    // Right now and not when mpv tells, or pressing play twice quickly would play twice.
+    m_paused = paused;
+    emit pausedChanged();
 }
 
 void Player::seek(double time)
@@ -211,7 +216,10 @@ void Player::readEvents()
                 m_time = *static_cast<double *>(property->data) - m_start;
                 emit timeChanged();
             } else if (name == "pause") {
-                m_paused = *static_cast<int *>(property->data);
+                // As it is now. The event may be older than the last change.
+                int paused = m_paused;
+                mpv_get_property(m_mpv, "pause", MPV_FORMAT_FLAG, &paused);
+                m_paused = paused;
                 emit pausedChanged();
             }
             break;

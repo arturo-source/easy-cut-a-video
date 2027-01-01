@@ -117,6 +117,15 @@ private slots:
         key(Qt::Key_1);
     }
 
+    void pausingRightAfterPlaying()
+    {
+        player()->setPaused(false);
+        key(Qt::Key_Space);
+        QVERIFY(player()->isPaused());
+        QTest::qWait(300);
+        QVERIFY(player()->isPaused());
+    }
+
     // Dragging an edge shows the last frame that stays, or the first one after the piece.
     void selecting()
     {
