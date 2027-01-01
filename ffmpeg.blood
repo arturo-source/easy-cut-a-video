@@ -56,11 +56,11 @@ priv fn run_together(program: str, all: Vec<Vec<str>>) -> Vec<str> needs { std.s
         cmds.push(move cmd)
     }
     let done = std.sys.run_batch(cmds, cmds.len()) catch {
-        std.sys.IoError { kind: _, path: _ } => fail Problem { message: "No se ha podido ejecutar $program. ¿Está instalado ffmpeg (versión 5.1 o posterior)?" },
+        std.sys.IoError { kind: _, path: _ } => fail Problem { message: "Could not run $program. Is ffmpeg 5.1 or later installed?" },
     }
     let said: Vec<str> = []
     for d in done {
-        if d.status != (.Code { code: 0 }) { fail Problem { message: "$program ha fallado: ${last_lines(d.stderr)}" } }
+        if d.status != (.Code { code: 0 }) { fail Problem { message: "$program failed: ${last_lines(d.stderr)}" } }
         said.push(d.stdout.clone())
     }
     said
@@ -75,7 +75,7 @@ priv fn last_lines(text: str) -> str {
 /// Reads the tracks and every packet of `path`. Nothing is decoded.
 pub fn read_media(path: str) -> (Media, f64) needs { std.sys.Process } fails { Problem } {
     let info = run("ffprobe", ["-v", "error", "-show_entries", "format=start_time:stream=index,codec_type,codec_name,pix_fmt,time_base:stream_disposition=attached_pic", "-of", "json", path.clone()])?
-    let probe = std.json.decode<Probe>(info) catch { _ => fail Problem { message: "No se entiende este archivo. ¿Seguro que es un vídeo?" } }
+    let probe = std.json.decode<Probe>(info) catch { _ => fail Problem { message: "This file could not be understood. Is it really a video?" } }
     let video: Option<Track> = .None
     let audio: Vec<Track> = []
     for s in probe.streams {
@@ -92,7 +92,7 @@ pub fn read_media(path: str) -> (Media, f64) needs { std.sys.Process } fails { P
         }
         if s.codec_type == "audio" { audio.push(move track) } else { video = .Some(move track) }
     }
-    let .Some(picture) = move video else { fail Problem { message: "Este archivo no tiene imagen." } }
+    let .Some(picture) = move video else { fail Problem { message: "This file has no picture." } }
     let media = Media { video: move picture, audio: move audio }
     let table = run("ffprobe", ["-v", "error", "-show_entries", "packet=stream_index,pts,dts,duration,size,flags", "-of", "csv=p=0", path.clone()])?
     for line in table.lines() {
@@ -101,7 +101,7 @@ pub fn read_media(path: str) -> (Media, f64) needs { std.sys.Process } fails { P
         let index = std.num.parse_u64(f[0]) ?? continue
         let known = index == media.video.index || media.audio.any { t => t.index == index }
         if !known { continue }
-        let pts = std.num.parse_i64(f[1]) catch { _ => fail Problem { message: "A este vídeo le faltan marcas de tiempo, así que no se puede cortar con precisión. Pide que lo exporten en MP4." } }
+        let pts = std.num.parse_i64(f[1]) catch { _ => fail Problem { message: "This video has missing timestamps, so it cannot be cut precisely. Ask for an MP4 export." } }
         let packet = Packet { pts, dur: std.num.parse_i64(f[3]) ?? 0, size: std.num.parse_u64(f[4]) ?? 0, key: f[5].starts_with("K") }
         if index == media.video.index {
             media.video.packets.push(packet)
@@ -109,7 +109,7 @@ pub fn read_media(path: str) -> (Media, f64) needs { std.sys.Process } fails { P
             for i in 0..media.audio.len() { if media.audio[i].index == index { media.audio[i].packets.push(packet) } }
         }
     }
-    if media.video.packets.is_empty() { fail Problem { message: "Este archivo no tiene imagen." } }
+    if media.video.packets.is_empty() { fail Problem { message: "This file has no picture." } }
     fill_durations(mut media.video)
     for i in 0..media.audio.len() { fill_durations(mut media.audio[i]) }
     (move media, std.num.parse_f64(probe.format.start_time.clone() ?? "0") ?? 0.0)
@@ -183,7 +183,7 @@ priv fn keep_resets(mut video: Track, table: str) {
     }
 }
 
-priv fn no_sound() -> Problem { Problem { message: "No se ha podido leer el sonido del vídeo." } }
+priv fn no_sound() -> Problem { Problem { message: "Could not read the sound of the video." } }
 
 priv fn read_peaks(pcm: str) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     let fd = std.sys.Fs.open(pcm, .Read) catch { _ => fail no_sound() }
@@ -215,7 +215,7 @@ priv fn read_peaks(pcm: str) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
 /// Writes `pieces` of `src` to `out`, copying packets as they are, and then reads the new file back
 /// to check that it holds exactly those packets at exactly the planned times.
 pub fn build(src: Source, pieces: [Piece], out: str) needs { std.sys.Process, std.sys.Fs } fails { Problem } {
-    let p = plan(src.media, src.cuts.view_of(), pieces) catch { BadPieces {} => fail Problem { message: "Ese corte no es posible en este vídeo." } }
+    let p = plan(src.media, src.cuts.view_of(), pieces) catch { BadPieces {} => fail Problem { message: "That cut is not possible in this video." } }
     // A whole number of seconds and of ticks, longer than the source, between two reads of it.
     let unit = src.media.video.num
     let length = src.media.video.seconds(src.cuts[src.cuts.len() - 1].tick)
@@ -252,7 +252,7 @@ pub fn build(src: Source, pieces: [Piece], out: str) needs { std.sys.Process, st
     check_result(src, p, out)?
 }
 
-priv fn cannot_write() -> Problem { Problem { message: "No se puede escribir en la carpeta del vídeo. Comprueba los permisos y el espacio libre." } }
+priv fn cannot_write() -> Problem { Problem { message: "Could not write to the folder of the video. Check its permissions and free space." } }
 
 priv fn add_track(mut args: Vec<str>, name: str, src: Source, t: Track, runs: [Run], passes: u64, pass_seconds: i64) {
     let ticks = t.den.to_f64() / t.num.to_f64()
@@ -279,7 +279,7 @@ priv fn check_result(src: Source, p: Plan, out: str) needs { std.sys.Process } f
         good = good && k < got.audio.len() && same_packets(src.media.audio[i], p.audio[i].view_of(), got.audio[k], base)
         k += 1
     }
-    if !good { fail Problem { message: "El vídeo generado no coincide con lo que has pedido, así que se ha descartado. El original está intacto." } }
+    if !good { fail Problem { message: "The new video did not match what you asked for, so it was discarded. The original is untouched." } }
 }
 
 priv fn same_packets(src: Track, runs: [Run], got: Track, base: f64) -> bool {

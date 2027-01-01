@@ -21,12 +21,12 @@ let busy = false
 let version = 0
 
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x))
-const plural = (n, one, many) => `${n.toLocaleString('es', { maximumFractionDigits: 1 })} ${n === 1 ? one : many}`
+const plural = (n, one, many) => `${n.toLocaleString('en', { maximumFractionDigits: 1 })} ${n === 1 ? one : many}`
 function clock(t, decimals = 2) {
   const unit = 10 ** decimals, x = Math.round(Math.max(0, t) * unit), s = Math.floor(x / unit)
   const two = n => String(n).padStart(2, '0')
   const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60
-  return (h ? h + ':' + two(m) : m) + ':' + two(s % 60) + (decimals ? ',' + String(x % unit).padStart(decimals, '0') : '')
+  return (h ? h + ':' + two(m) : m) + ':' + two(s % 60) + (decimals ? '.' + String(x % unit).padStart(decimals, '0') : '')
 }
 
 // ---- Talking to the app
@@ -34,8 +34,8 @@ function clock(t, decimals = 2) {
 async function ask(path, body) {
   let r
   try { r = await fetch(path, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }) }
-  catch { throw Error('Easy Cut se ha cerrado. Vuelve a abrirlo.') }
-  if (!r.ok) throw Error((await r.json().catch(() => ({}))).message || 'Algo ha fallado.')
+  catch { throw Error('Easy Cut has closed. Open it again.') }
+  if (!r.ok) throw Error((await r.json().catch(() => ({}))).message || 'Something went wrong.')
   return r
 }
 
@@ -75,9 +75,9 @@ async function showEditor() {
   $('name').textContent = info.name
   const gap = total / info.keys.length
   const notes = []
-  if (info.keys.length < 2 && total > 2) notes.push('Este vídeo se exportó sin puntos donde reanudar la imagen: sin recodificar solo se le puede quitar el final. Pide que lo exporten con un fotograma clave cada segundo y GOP cerrado.')
-  else if (gap > 1.5) notes.push(`En este vídeo la imagen solo puede continuar cada ${gap.toFixed(1).replace('.', ',')} s de media (las marcas ▲). Para cortar más fino, pide que lo exporten con un fotograma clave cada segundo o menos.`)
-  if (info.light_preview) notes.push('El navegador no puede reproducir este formato, así que ves una copia ligera. Se guarda con la calidad original.')
+  if (info.keys.length < 2 && total > 2) notes.push('This video was exported with no points where the picture can resume, so without re-encoding only its end can be removed. Ask for an export with a keyframe every second and closed GOPs.')
+  else if (gap > 1.5) notes.push(`In this video the picture can only resume every ${gap.toFixed(1)} s on average (the ▲ marks). For finer cuts, ask for an export with a keyframe every second or less.`)
+  if (info.light_preview) notes.push('The browser cannot play this format, so you are watching a light copy. It is saved in the original quality.')
   $('notice').textContent = notes.join(' ')
   $('notice').hidden = !notes.length
   $('start').hidden = true
@@ -85,11 +85,11 @@ async function showEditor() {
   loadVideo(0, false)
 }
 
-const leaveOk = () => !changed() || confirm('Hay cambios sin guardar. ¿Quieres descartarlos?')
+const leaveOk = () => !changed() || confirm('There are unsaved changes. Discard them?')
 const open = (path, body, text) => during(text, async () => { if ((await ask(path, body)).status === 200) await showEditor() })
-const choose = () => { if (leaveOk()) open('choose', {}, 'Abriendo…') }
+const choose = () => { if (leaveOk()) open('choose', {}, 'Opening…') }
 $('choose').onclick = $('another').onclick = choose
-$('by-path').onsubmit = e => { e.preventDefault(); open('open', { path: $('path').value.trim().replace(/^(['"])(.*)\1$/, '$2') }, 'Leyendo el vídeo…') }
+$('by-path').onsubmit = e => { e.preventDefault(); open('open', { path: $('path').value.trim().replace(/^(['"])(.*)\1$/, '$2') }, 'Reading the video…') }
 
 // ---- The result and its cuts
 
@@ -145,7 +145,7 @@ const inside = p => p.t > sel.a.t - 1e-6 && p.t < sel.b.t - 1e-6
 const changed = () => !!info && JSON.stringify(pieces) !== savedPieces
 
 async function apply(next, lookAt, before = { pieces, sel }) {
-  const ok = await during('Preparando el resultado…', async () => {
+  const ok = await during('Preparing the result…', async () => {
     await ask('build', { pieces: next.map(p => ({ start: info.at[p.start], end: info.at[p.end] })) })
     pieces = next; sel = null; placing = false
     measure()
@@ -158,9 +158,9 @@ async function apply(next, lookAt, before = { pieces, sel }) {
 function remove() {
   if (!sel) return
   const rest = joined(splitAt(sel.a, sel.b).filter(p => !inside(p)))
-  if (!rest.length) return toast('No puedes quitar el vídeo entero.', true)
+  if (!rest.length) return toast('You cannot remove the whole video.', true)
   const at = sel.a.t
-  apply(rest, at).then(ok => { if (ok) toast(at < 0.01 || at > total - 0.01 ? 'Quitado.' : 'Quitado. Mira cómo queda el corte; si no te convence, pulsa Deshacer.') })
+  apply(rest, at).then(ok => { if (ok) toast(at < 0.01 || at > total - 0.01 ? 'Removed.' : 'Removed. Watch how the cut looks; if you don’t like it, press Undo.') })
 }
 
 function startMove() {
@@ -168,24 +168,24 @@ function startMove() {
   // The moved piece and what follows both need a place where the picture can start.
   const i = nearestIndex(keys, sel.a.t)
   const a = keys[i].t < sel.b.t ? keys[i] : keys[i - 1]
-  if (a.t <= 0 && sel.b.t >= total) return toast('El trozo elegido es el vídeo entero.', true)
+  if (a.t <= 0 && sel.b.t >= total) return toast('The selected piece is the whole video.', true)
   const shifted = Math.abs(a.t - sel.a.t) > 0.02
   sel.a = a
   placing = true; dropAt = null
   video.pause()
   refresh()
-  if (shifted) hint('Para moverlo, el trozo tiene que empezar en una marca ▲: lo he ajustado a la más cercana.')
+  if (shifted) hint('To be moved, the piece has to start at a ▲ mark, so it was adjusted to the nearest one.')
 }
 
 function drop(mark) {
-  if (mark.t > sel.a.t - 1e-6 && mark.t < sel.b.t + 1e-6) return toast('Ahí es donde ya está. Elige otro sitio.', true)
+  if (mark.t > sel.a.t - 1e-6 && mark.t < sel.b.t + 1e-6) return toast('It is already there. Choose another place.', true)
   const parts = splitAt(sel.a, sel.b, mark)
   const moving = parts.filter(inside), rest = parts.filter(p => !inside(p))
   let i = rest.findIndex(p => p.t > mark.t - 1e-6)
   if (i < 0) i = rest.length
   const length = sel.b.t - sel.a.t
   apply(joined([...rest.slice(0, i), ...moving, ...rest.slice(i)]), mark.t > sel.a.t ? mark.t - length : mark.t)
-    .then(ok => { if (ok) toast('Movido. Mira cómo queda; si no te convence, pulsa Deshacer.') })
+    .then(ok => { if (ok) toast('Moved. Watch how it looks; if you don’t like it, press Undo.') })
 }
 
 async function history(from, to) {
@@ -204,10 +204,10 @@ async function history(from, to) {
 
 async function save() {
   if (!changed()) return
-  await during('Guardando…', async () => {
+  await during('Saving…', async () => {
     const { path } = await (await ask('save', {})).json()
     savedPieces = JSON.stringify(pieces)
-    toast('Guardado en ' + path)
+    toast('Saved as ' + path)
   })
 }
 
@@ -222,7 +222,7 @@ function loadVideo(at, play) {
   if (play) video.play().catch(() => {})
   refresh()
 }
-video.onerror = () => { if (info) toast('No se puede reproducir este vídeo en este navegador. Prueba con Chrome.', true) }
+video.onerror = () => { if (info) toast('This browser cannot play this video. Try Chrome.', true) }
 
 const seek = t => { stopAt = null; video.currentTime = clamp(t, 0, Math.max(0, total - 0.001)) }
 function toggle() {
@@ -261,7 +261,7 @@ function setEdge(side, t) {
     sel = { a, b: keys[i] }
     if (sel.b.t <= a.t) { sel = was; return }
     const off = sel.b.t - t
-    hint(Math.abs(off) > 0.15 ? `Sin recodificar, la imagen solo puede continuar en las marcas ▲. La más cercana está ${plural(Math.abs(off), 'segundo', 'segundos')} ${off > 0 ? 'después' : 'antes'}.` : '')
+    hint(Math.abs(off) > 0.15 ? `Without re-encoding, the picture can only resume at the ▲ marks. The nearest one is ${plural(Math.abs(off), 'second', 'seconds')} ${off > 0 ? 'later' : 'earlier'}.` : '')
   }
   refresh()
 }
@@ -360,7 +360,7 @@ function frame() {
     const t = video.currentTime
     if (stopAt !== null && t >= stopAt) { video.pause(); stopAt = null }
     if (!video.paused && !drag && (t > view.from + view.span * 0.9 || t < view.from)) setView(t - view.span * 0.1)
-    $('clock').textContent = `${clock(t)} de ${clock(total)}`
+    $('clock').textContent = `${clock(t)} of ${clock(total)}`
     paint(detail, view.from, view.span, false)
     paint(overview, 0, total, true)
   }
@@ -369,7 +369,7 @@ function frame() {
 
 function refresh() {
   if (!info) return
-  $('play').textContent = video.paused ? '▶ Reproducir' : '❚❚ Pausa'
+  $('play').textContent = video.paused ? '▶ Play' : '❚❚ Pause'
   $('undo').disabled = !done.length
   $('redo').disabled = !undone.length
   $('save').disabled = !changed()
@@ -379,7 +379,7 @@ function refresh() {
   if (sel) {
     $('sel-a').textContent = clock(sel.a.t)
     $('sel-b').textContent = clock(sel.b.t)
-    $('sel-length').textContent = `(${plural(Math.round((sel.b.t - sel.a.t) * 10) / 10, 'segundo', 'segundos')})`
+    $('sel-length').textContent = `(${plural(Math.round((sel.b.t - sel.a.t) * 10) / 10, 'second', 'seconds')})`
   }
 }
 video.onplay = video.onpause = refresh
@@ -458,7 +458,7 @@ overview.onpointermove = e => {
 overview.onpointerup = overview.onpointercancel = () => { drag = null }
 
 video.onclick = $('play').onclick = toggle
-$('mark-start').onclick = () => { setEdge('a', video.currentTime); hint('Ahora ve hasta donde acaba el trozo y pulsa O, o arrastra el borde rojo.') }
+$('mark-start').onclick = () => { setEdge('a', video.currentTime); hint('Now go to where the piece ends and press O, or drag the red edge.') }
 $('mark-end').onclick = () => setEdge('b', video.currentTime)
 $('hear').onclick = () => { seek(sel.a.t); stopAt = sel.b.t; video.play().catch(() => {}) }
 $('remove').onclick = remove
@@ -498,4 +498,4 @@ addEventListener('pageshow', e => { if (e.persisted) location.reload() })
 
 setSpeed(1)
 requestAnimationFrame(frame)
-during('Leyendo el vídeo…', async () => { if ((await ask('hello', {})).status === 200) await showEditor() })
+during('Reading the video…', async () => { if ((await ask('hello', {})).status === 200) await showEditor() })

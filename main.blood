@@ -2,7 +2,7 @@
 ///
 /// A small web server on this computer only. The page in `web/` is the interface; every edit
 /// writes the real result to a hidden file beside the source, and that same file is what the
-/// preview plays and what "Guardar" keeps.
+/// preview plays and what "Save" keeps.
 namespace easycut
 
 priv const PAGE: u32 = 1
@@ -131,7 +131,7 @@ priv fn respond(mut s: State, req: http.Request, web: str, first: str) -> http.R
             http.Response.status(204)
         }
         OPEN => {
-            let asked = req.json<OpenRequest>() catch { _ => fail Problem { message: "Falta la ruta del vídeo." } }
+            let asked = req.json<OpenRequest>() catch { _ => fail Problem { message: "The path of the video is missing." } }
             load(mut s, asked.path.trim())?
             http.Response.status(200)
         }
@@ -144,7 +144,7 @@ priv fn respond(mut s: State, req: http.Request, web: str, first: str) -> http.R
         PEAKS => http.Response.bytes(200, current(s)?.source.peaks.clone())
         VIDEO => send_video(current(s)?.preview, req)?
         BUILD => {
-            let asked = req.json<BuildRequest>() catch { _ => fail Problem { message: "Ese corte no es posible en este vídeo." } }
+            let asked = req.json<BuildRequest>() catch { _ => fail Problem { message: "That cut is not possible in this video." } }
             rebuild(mut s, asked.pieces)?
             http.Response.status(200)
         }
@@ -154,17 +154,17 @@ priv fn respond(mut s: State, req: http.Request, web: str, first: str) -> http.R
 }
 
 priv fn current(s: State) -> view Session from { s } fails { Problem } {
-    s.session.view_of() ?? fail Problem { message: "Primero abre un vídeo." }
+    s.session.view_of() ?? fail Problem { message: "Open a video first." }
 }
 
 priv fn asset(path: str, kind: str) -> http.Response needs { std.sys.Fs } fails { Problem } {
-    let bytes = std.sys.Fs.read(path) catch { _ => fail Problem { message: "Falta el archivo $path de la aplicación." } }
+    let bytes = std.sys.Fs.read(path) catch { _ => fail Problem { message: "The app file $path is missing." } }
     http.Response.bytes(200, move bytes).with_content_type(kind)
 }
 
 /// `Range` requests, which is how players seek.
 priv fn send_video(path: str, req: http.Request) -> http.Response needs { std.sys.Fs } fails { Problem } {
-    let gone = Problem { message: "No se puede leer el vídeo. ¿Se ha movido o borrado?" }
+    let gone = Problem { message: "Could not read the video. Was it moved or deleted?" }
     let fd = std.sys.Fs.open(path, .Read) catch { _ => fail gone }
     defer { std.sys.Fs.close(move fd) ?? () }
     let size = std.sys.Fs.size(fd) catch { _ => fail gone }
@@ -209,18 +209,18 @@ priv fn scratch(mut s: State, source: str) -> str needs { std.sys.Process } {
 }
 
 priv fn load(mut s: State, path: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
-    let full = std.sys.Fs.resolve(path) catch { _ => fail Problem { message: "No se encuentra el archivo «$path»." } }
-    if !(std.sys.Fs.exists(full) ?? false) { fail Problem { message: "No se encuentra el archivo «$path»." } }
+    let full = std.sys.Fs.resolve(path) catch { _ => fail Problem { message: "File not found: $path" } }
+    if !(std.sys.Fs.exists(full) ?? false) { fail Problem { message: "File not found: $path" } }
     match extension(full) {
         "mp4" | "mov" | "m4v" | "mkv" | "webm" => {}
-        _ => fail Problem { message: "Solo se pueden abrir vídeos MP4, MOV, M4V, MKV o WebM." }
+        _ => fail Problem { message: "Only MP4, MOV, M4V, MKV and WebM videos can be opened." }
     }
     clean_leftovers(std.path.parent(full) ?? ".")
     let temp = scratch(mut s, full)
     let source = open_source(full, temp)?
     let preview = full.clone()
     if !is_playable(source) {
-        preview = "$temp-vista.mp4"
+        preview = "$temp-preview.mp4"
         make_proxy(full, preview) catch { p => { std.sys.Fs.remove(preview) ?? (); fail p } }
     }
     if s.session is .Some(old) { discard(old) }
@@ -248,7 +248,7 @@ priv fn rebuild(mut s: State, pieces: Vec<Piece>) needs { std.sys.Fs, std.sys.Pr
     let path = current(s)?.source.path.clone()
     let temp = scratch(mut s, path)
     let out = "$temp.${extension(path)}"
-    let light = "$temp-vista.mp4"
+    let light = "$temp-preview.mp4"
     let playable = is_playable(current(s)?.source)
     try {
         build(current(s)?.source, pieces.view_of(), out)?
@@ -270,19 +270,19 @@ priv fn rebuild(mut s: State, pieces: Vec<Piece>) needs { std.sys.Fs, std.sys.Pr
 
 /// Gives the file the preview is playing its final name. Nothing is written again.
 priv fn save(mut s: State) -> str needs { std.sys.Fs } fails { Problem } {
-    let .Some(now) = s.session.take() else { fail Problem { message: "Primero abre un vídeo." } }
+    let .Some(now) = s.session.take() else { fail Problem { message: "Open a video first." } }
     defer { s.session = .Some(move now) }
-    let .Some(result) = now.result.clone() else { fail Problem { message: "Todavía no has cambiado nada." } }
+    let .Some(result) = now.result.clone() else { fail Problem { message: "You have not changed anything yet." } }
     if now.saved { return result }
     let ext = std.path.extension(now.source.path) ?? "mp4"
     let stem = now.source.path[0..now.source.path.len() - ext.len() - 1].clone()
-    let out = "$stem (cortado).$ext"
+    let out = "$stem (cut).$ext"
     let n: u64 = 2
     while std.sys.Fs.exists(out) ?? true {
-        out = "$stem (cortado $n).$ext"
+        out = "$stem (cut $n).$ext"
         n += 1
     }
-    std.sys.Fs.rename(result, out) catch { _ => fail Problem { message: "No se ha podido guardar en la carpeta del vídeo. Comprueba los permisos." } }
+    std.sys.Fs.rename(result, out) catch { std.sys.IoError { kind, path: _ } => fail Problem { message: "Could not save in the folder of the video ($kind). Check its permissions." } }
     if now.preview == result { now.preview = out.clone() }
     now.result = .Some(out.clone())
     now.saved = true
@@ -291,12 +291,12 @@ priv fn save(mut s: State) -> str needs { std.sys.Fs } fails { Problem } {
 
 /// The system's own "open file" window, or `.None` if the person cancels it.
 priv fn choose_file() -> Option<str> needs { std.sys.Process } fails { Problem } {
-    let title = "Elige el vídeo"
+    let title = "Choose the video"
     let dialogs: Vec<Vec<str>> = [
         ["osascript", "-e", "POSIX path of (choose file with prompt \"$title\" of type {\"public.movie\"})"],
         // Windows has no command for this, but PowerShell can show the standard window.
-        ["powershell.exe", "-NoProfile", "-STA", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $$d = New-Object System.Windows.Forms.OpenFileDialog; $$d.Title = '$title'; $$d.Filter = 'Vídeos|*.mp4;*.mov;*.m4v;*.mkv;*.webm'; $$o = New-Object System.Windows.Forms.Form -Property @{ TopMost = $$true }; if ($$d.ShowDialog($$o) -eq 'OK') { [Console]::Out.Write($$d.FileName) }"],
-        ["zenity", "--file-selection", "--title=$title", "--file-filter=Vídeos | *.mp4 *.mov *.m4v *.mkv *.webm *.MP4 *.MOV"],
+        ["powershell.exe", "-NoProfile", "-STA", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $$d = New-Object System.Windows.Forms.OpenFileDialog; $$d.Title = '$title'; $$d.Filter = 'Videos|*.mp4;*.mov;*.m4v;*.mkv;*.webm'; $$o = New-Object System.Windows.Forms.Form -Property @{ TopMost = $$true }; if ($$d.ShowDialog($$o) -eq 'OK') { [Console]::Out.Write($$d.FileName) }"],
+        ["zenity", "--file-selection", "--title=$title", "--file-filter=Videos | *.mp4 *.mov *.m4v *.mkv *.webm *.MP4 *.MOV"],
         ["kdialog", "--title", title, "--getopenfilename", ".", "*.mp4 *.mov *.m4v *.mkv *.webm *.MP4 *.MOV"],
     ]
     for d in dialogs {
@@ -306,7 +306,7 @@ priv fn choose_file() -> Option<str> needs { std.sys.Process } fails { Problem }
         let path = done.stdout.trim()
         return if path == "" { .None } else { .Some(path) }
     }
-    fail Problem { message: "No hay ninguna ventana de archivos disponible. Pega la ruta del vídeo en el cuadro." }
+    fail Problem { message: "No file window is available. Paste the path of the video in the box." }
 }
 
 /// Opens the page in its own window when Chrome or a relative is installed, or else in a tab.
@@ -354,7 +354,7 @@ priv fn web_dir() -> str needs { std.sys.Fs, std.sys.Process } fails { Problem }
         let web = std.path.join(dir, "web")
         if std.sys.Fs.exists(std.path.join(web, "index.html")) ?? false { return web }
     }
-    fail Problem { message: "No se encuentra la carpeta «web» junto al programa." }
+    fail Problem { message: "The \"web\" folder is not beside the program." }
 }
 
 priv struct CannotStart { message: str }
@@ -375,12 +375,12 @@ priv fn start() needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net,
     let web = web_dir() catch { Problem { message } => fail CannotStart { message } }
     let first = ""
     let browser = true
-    for a in std.os.args() { if a == "--sin-navegador" { browser = false } else { first = a.clone() } }
+    for a in std.os.args() { if a == "--no-browser" { browser = false } else { first = a.clone() } }
     let token = std.enc.hex_str((std.sys.Random.bytes(16) catch { e => fail CannotStart { message: "$e" } }).view_of())
     provide { App.EasyCut(token.clone(), web, first) } {
         serve(token, browser) catch {
-            std.sys.IoError { kind, path } => fail CannotStart { message: "Easy Cut no ha podido arrancar: $kind $path" },
-            _ => fail CannotStart { message: "Easy Cut no ha podido arrancar." },
+            std.sys.IoError { kind, path } => fail CannotStart { message: "Easy Cut could not start: $kind $path" },
+            _ => fail CannotStart { message: "Easy Cut could not start." },
         }
     }
 }
@@ -391,8 +391,8 @@ priv fn serve(token: str, browser: bool) needs { http.App, Quit, std.sys.Process
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer { signals.close() ?? () }
     let url = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}/$token/editor"
-    std.sys.Stdio.eprintln("Easy Cut está abierto en $url")
-    if browser && !show_page(url) { std.sys.Stdio.eprintln("Abre esa dirección en tu navegador.") }
+    std.sys.Stdio.eprintln("Easy Cut is open at $url")
+    if browser && !show_page(url) { std.sys.Stdio.eprintln("Open that address in your browser.") }
     http.serve_on_signals(listener, signals, http.ServeOptions { tick_ms: .Some(500), drain_ms: 500 }, { _ => if Quit.due() { .Stop } else { .Continue } })?
     Quit.now()
 }
