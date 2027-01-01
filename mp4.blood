@@ -62,9 +62,9 @@ priv fn read_index(path: str) -> Index needs { std.sys.Fs } fails { BadMp4 } {
         if len < 8 || len > size - at { fail BadMp4 {} }
         if number(head.view_of(), 4, 4)? == 0x6d6f6f76 {
             let bytes = std.sys.Fs.read_exact_at(fd, at, len) catch { _ => fail BadMp4 {} }
-            let path: Vec<Place> = []
-            if !find(bytes.view_of(), 0, len, 0, mut path)? { fail BadMp4 {} }
-            return Index { at, bytes: move bytes, path }
+            let boxes: Vec<Place> = []
+            if !find(bytes.view_of(), 0, len, 0, mut boxes)? { fail BadMp4 {} }
+            return Index { at, bytes: move bytes, path: boxes }
         }
         at += len
     }
