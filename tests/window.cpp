@@ -7,6 +7,7 @@
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QtEndian>
 #include <clocale>
 
 class WindowTest : public QObject
@@ -245,11 +246,44 @@ private slots:
         QVERIFY(first.readAll() == before);
     }
 
+    // As phones record: the pixels lie on a side and the file says how to turn them.
+    void videoOnItsSide()
+    {
+        QFile file(m_video);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QByteArray bytes = file.readAll();
+        const qsizetype matrix = bytes.indexOf("tkhd") + 4 + 40;
+        const quint32 quarterTurn[] = {0, 0x10000, 0, 0xffff0000, 0, 0, 180 << 16, 0, 0x40000000};
+        for (int i = 0; i < 9; ++i)
+            qToBigEndian(quarterTurn[i], bytes.data() + matrix + 4 * i);
+        QFile turned(m_folder.filePath("phone.mp4"));
+        QVERIFY(turned.open(QIODevice::WriteOnly));
+        turned.write(bytes);
+        turned.close();
+
+        m_window->open(turned.fileName());
+        DONE();
+        timeline()->setSelection(Selection{10, 20});
+        key(Qt::Key_Delete);
+        DONE();
+        player()->setPaused(true);
+        player()->seek(0.4);
+        // The bars go from top to bottom now.
+        const auto shownOnItsSide = [&] {
+            const QImage image = player()->frame();
+            int number = 0;
+            for (int bit = 0; bit < 10; ++bit)
+                number |= (qGray(image.pixel(image.width() / 2, int((bit + 0.5) * image.height() / 10))) > 127) << bit;
+            return qGray(image.pixel(2, 2)) < 10 ? number : -1;
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(shownOnItsSide(), 20, 15000);
+    }
+
     void closing()
     {
         m_window.reset();
         QCOMPARE(hidden(), QStringList());
-        QCOMPARE(QDir(m_folder.path()).entryList(QDir::Files).size(), 4);
+        QCOMPARE(QDir(m_folder.path()).entryList(QDir::Files).size(), 5);
     }
 };
 

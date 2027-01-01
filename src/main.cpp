@@ -9,6 +9,10 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPalette>
+#ifdef Q_OS_LINUX
+#include <QDBusConnection>
+#include <QDBusMessage>
+#endif
 #include <clocale>
 #include <iostream>
 #include <string>
@@ -71,12 +75,27 @@ static QPalette darkPalette()
     return p;
 }
 
+// On Linux, the file chooser of the desktop (GNOME, KDE...) has to be asked for through its portal.
+// Without one, Qt shows its own.
+static void useSystemDialogs()
+{
+#ifdef Q_OS_LINUX
+    if (qEnvironmentVariableIsSet("QT_QPA_PLATFORMTHEME"))
+        return;
+    auto ask = QDBusMessage::createMethodCall(u"org.freedesktop.portal.Desktop"_s, u"/org/freedesktop/portal/desktop"_s, u"org.freedesktop.DBus.Properties"_s, u"Get"_s);
+    ask << u"org.freedesktop.portal.FileChooser"_s << u"version"_s;
+    if (QDBusConnection::sessionBus().call(ask, QDBus::Block, 3000).type() == QDBusMessage::ReplyMessage)
+        qputenv("QT_QPA_PLATFORMTHEME", "xdgdesktopportal");
+#endif
+}
+
 int main(int argc, char *argv[])
 {
     if (argc == 3 && std::string_view(argv[1]) == "--script") {
         QCoreApplication app(argc, argv);
         return runScript(app.arguments().at(2));
     }
+    useSystemDialogs();
     QApplication app(argc, argv);
     // libmpv refuses to work with decimal commas.
     std::setlocale(LC_NUMERIC, "C");

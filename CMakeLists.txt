@@ -40,6 +40,8 @@ elseif(APPLE)
     MACOSX_BUNDLE_SHORT_VERSION_STRING 0.2.0
     MACOSX_BUNDLE_BUNDLE_VERSION 0.2.0)
 else()
+  find_package(Qt6 REQUIRED COMPONENTS DBus)
+  target_link_libraries(easycut PRIVATE Qt6::DBus)
   include(GNUInstallDirs)
   install(TARGETS easycut)
   install(FILES assets/easycut.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)

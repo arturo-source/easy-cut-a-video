@@ -18,6 +18,9 @@ done
 
 rm -rf build/AppDir
 DESTDIR="$PWD/build/AppDir" cmake --install build --prefix /usr
+# The file chooser of the desktop.
+mkdir -p build/AppDir/usr/plugins/platformthemes
+cp "$(qmake6 -query QT_INSTALL_PLUGINS)/platformthemes/libqxdgdesktopportal.so" build/AppDir/usr/plugins/platformthemes/
 export APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=1 QMAKE=qmake6
 export LDAI_OUTPUT=dist/EasyCut-linux-x86_64.AppImage LINUXDEPLOY_OUTPUT_VERSION=
 "$tools/linuxdeploy-x86_64.AppImage" --appdir build/AppDir --plugin qt \

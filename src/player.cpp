@@ -20,6 +20,9 @@ Player::Player(QWidget *parent)
         {"vo", "libmpv"}, {"pause", "yes"}, {"keep-open", "yes"}, {"hr-seek", "yes"}, {"osd-level", "0"},
         // Each frame is asked for when it is due, not earlier to wait for its moment while drawing.
         {"video-timing-offset", "0"},
+        // Drawing in memory, mpv crashes with videos that have to be turned, as those of phones.
+        // They are turned here.
+        {"video-rotate", "no"},
         {"sid", "no"}, {"audio-display", "no"}, {"audio-pitch-correction", "yes"}, {"config", "no"}, {"load-scripts", "no"},
         {"input-default-bindings", "no"}, {"input-vo-keyboard", "no"}, {"terminal", "no"}, {"ytdl", "no"}, {"audio-client-name", "Easy Cut"},
     };
@@ -78,6 +81,9 @@ void Player::drawFrames()
         mpv_render_context_update(m_render);
         const quint64 both = m_size;
         int size[] = {int(both >> 32), int(both & 0xffffffff)};
+        const int rotation = m_rotation;
+        if (rotation % 180)
+            std::swap(size[0], size[1]);
         if (size[0] < 1 || size[1] < 1)
             continue;
         QImage image(size[0], size[1], QImage::Format_RGB32);
@@ -93,6 +99,8 @@ void Player::drawFrames()
         };
         if (mpv_render_context_render(m_render, params) < 0)
             continue;
+        if (rotation)
+            image = image.transformed(QTransform().rotate(rotation));
         {
             const QMutexLocker locked(&m_lock);
             m_frame = std::move(image);
@@ -189,6 +197,14 @@ void Player::setSpeed(double speed)
     mpv_set_property(m_mpv, "speed", MPV_FORMAT_DOUBLE, &speed);
 }
 
+void Player::readRotation()
+{
+    int64_t degrees = 0;
+    mpv_get_property(m_mpv, "current-tracks/video/demux-rotation", MPV_FORMAT_INT64, &degrees);
+    if (m_rotation.exchange(int(degrees)) != degrees)
+        wake();
+}
+
 void Player::readEvents()
 {
     while (true) {
@@ -198,6 +214,7 @@ void Player::readEvents()
             return;
         case MPV_EVENT_FILE_LOADED:
             m_loading = false;
+            readRotation();
             if (m_seeking)
                 seek(m_time);
             emit opened();

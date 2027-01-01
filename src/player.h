@@ -50,6 +50,7 @@ protected:
     void mousePressEvent(QMouseEvent *) override;
 
 private:
+    void readRotation();
     QString fileTime(double time) const;
     void command(const QStringList &args);
     void readEvents();
@@ -66,6 +67,7 @@ private:
 
     // mpv draws in its own thread, so a busy window never delays the picture or the sound.
     std::thread m_drawing;
+    std::atomic<int> m_rotation = 0; // degrees, clockwise
     std::atomic<bool> m_quit = false;
     std::atomic<quint64> m_size = 0; // width and height in pixels
     std::atomic<int> m_wakes = 0;

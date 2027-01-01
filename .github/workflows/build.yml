@@ -26,7 +26,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates cmake curl desktop-file-utils ffmpeg file \
-            fonts-dejavu-core g++ git libmpv-dev libqt6svg6-dev ninja-build python3 qt6-base-dev
+            fonts-dejavu-core g++ git libmpv-dev libqt6svg6-dev ninja-build python3 qt6-base-dev qt6-xdgdesktopportal-platformtheme
       - uses: actions/checkout@v5
       - name: Build and package
         run: packaging/linux.sh
