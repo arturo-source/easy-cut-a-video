@@ -224,14 +224,23 @@ private slots:
         player()->setPaused(true);
         player()->seek(0);
         SHOWS(10);
-        QVERIFY(QFileInfo::exists(m_window->savedPath()));
+
+        // Saving again never touches what is already there.
+        QFile first(m_folder.filePath("it's a vídeo (cut).mp4"));
+        QVERIFY(first.open(QIODevice::ReadOnly));
+        const QByteArray before = first.readAll();
+        first.close();
+        key(Qt::Key_S, Qt::ControlModifier);
+        QCOMPARE(QFileInfo(m_window->savedPath()).fileName(), "it's a vídeo (cut 2).mp4");
+        QVERIFY(first.open(QIODevice::ReadOnly));
+        QVERIFY(first.readAll() == before);
     }
 
     void closing()
     {
         m_window.reset();
         QCOMPARE(hidden(), QStringList());
-        QCOMPARE(QDir(m_folder.path()).entryList(QDir::Files).size(), 3);
+        QCOMPARE(QDir(m_folder.path()).entryList(QDir::Files).size(), 4);
     }
 };
 

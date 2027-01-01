@@ -1,4 +1,4 @@
-# Builds, tests and packages Easy Cut on Linux and Windows. Pushing a tag such as v0.2.0 also publishes
+# Builds, tests and packages Easy Cut on every system. Pushing a tag such as v0.2.0 also publishes
 # the packages as a GitHub release.
 name: build
 
@@ -45,6 +45,30 @@ jobs:
           path: dist/EasyCut-*
           if-no-files-found: error
 
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install what is needed
+        run: brew install cmake ninja qtbase qtsvg mpv ffmpeg
+      - name: Build and package
+        run: packaging/macos.sh
+      - name: Test the logic
+        run: build/test_logic
+      - name: Test the window
+        run: build/test_window
+      - name: Test the package with real videos
+        run: |
+          cd "$(mktemp -d)"
+          ditto -x -k "$GITHUB_WORKSPACE/dist/EasyCut-macos-arm64.zip" .
+          EASYCUT="$PWD/Easy Cut.app/Contents/MacOS/Easy Cut" python3 "$GITHUB_WORKSPACE/tests/real.py"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyCut-macos-arm64
+          path: dist/EasyCut-*
+          if-no-files-found: error
+
   windows:
     runs-on: windows-2022
     timeout-minutes: 45
@@ -82,7 +106,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows]
+    needs: [linux, macos, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -97,4 +121,9 @@ jobs:
         run: |
           cd dist
           sha256sum EasyCut-* > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --title "Easy Cut $GITHUB_REF_NAME" --generate-notes
+          # GitHub fails now and then. An attempt that fails leaves nothing behind.
+          for wait in 15 60 0; do
+            gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --title "Easy Cut $GITHUB_REF_NAME" --generate-notes && exit
+            sleep $wait
+          done
+          exit 1
