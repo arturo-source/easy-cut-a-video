@@ -67,7 +67,6 @@ private:
     // mpv draws in its own thread, so a busy window never delays the picture or the sound.
     std::thread m_drawing;
     std::atomic<bool> m_quit = false;
-    std::atomic<bool> m_resized = false;
     std::atomic<quint64> m_size = 0; // width and height in pixels
     std::atomic<int> m_wakes = 0;
     mutable QMutex m_lock;

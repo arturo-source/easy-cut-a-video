@@ -51,7 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Install what is needed
-        run: brew install cmake ninja qt mpv ffmpeg
+        run: brew install cmake ninja qtbase qtsvg mpv ffmpeg
       - name: Build and package
         run: packaging/macos.sh
       - name: Test the logic
@@ -86,9 +86,9 @@ jobs:
       - name: Build and package
         run: packaging/windows.sh
       - name: Test the logic
-        run: build/test_logic.exe -o -,txt
+        run: trap 'cat logic.txt' EXIT; build/test_logic.exe -o logic.txt,txt
       - name: Test the window
-        run: build/test_window.exe -o -,txt
+        run: trap 'cat window.txt' EXIT; build/test_window.exe -o window.txt,txt
       - name: Unpack the package
         run: unzip -q dist/EasyCut-windows-x86_64.zip -d package
       - name: Test the package with real videos

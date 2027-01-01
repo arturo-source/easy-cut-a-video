@@ -1,10 +1,10 @@
 #!/bin/sh
 # Builds dist/EasyCut-macos-arm64.zip, with Qt, libmpv and ffmpeg inside.
-# Needs: brew install cmake ninja qt mpv ffmpeg
+# Needs: brew install cmake ninja qtbase qtsvg mpv ffmpeg
 set -eu
 cd "$(dirname "$0")/.."
 
-[ -d build ] || cmake -B build -G Ninja -DCMAKE_PREFIX_PATH="$(brew --prefix qt)"
+[ -d build ] || cmake -B build -G Ninja
 cmake --build build
 
 mkdir -p dist
@@ -15,11 +15,23 @@ bin="$app/Contents/MacOS"
 cp "$(command -v ffmpeg)" "$(command -v ffprobe)" "$bin/"
 chmod u+w "$bin"/*
 
-macdeployqt "$app" -executable="$bin/ffmpeg" -executable="$bin/ffprobe" -verbose=1
+macdeployqt "$app" -executable="$bin/ffmpeg" -executable="$bin/ffprobe" -libpath="$(brew --prefix)/lib" -verbose=1
 
-# Everything has to come from the app itself, not from the Homebrew of whoever built it.
-if find "$app" -type f \( -perm -100 -o -name '*.dylib' \) -exec otool -L {} + | grep -E '^\s+(/opt/homebrew|/usr/local)'; then
-    echo "The app still needs the libraries above." >&2
+# Everything has to come from the app itself, not from the Homebrew of whoever built it, and be there.
+missing=$(find "$app" -type f \( -perm -100 -o -name '*.dylib' \) | while read -r file; do
+    otool -L "$file" | awk 'NR > 1 { print $1 }' | while read -r library; do
+        [ "${library##*/}" = "${file##*/}" ] && continue
+        case $library in
+            /usr/lib/* | /System/*) ;;
+            @*) inside=$(echo "$library" | sed -E 's,^@[a-z_]+/(\.\./)*(Frameworks/)?,,')
+                [ -e "$app/Contents/Frameworks/$inside" ] || echo "$library, for $file" ;;
+            *) echo "$library, for $file" ;;
+        esac
+    done
+done)
+if [ -n "$missing" ]; then
+    echo "The app needs libraries that are not in it:" >&2
+    echo "$missing" >&2
     exit 1
 fi
 codesign --force --deep --sign - "$app"

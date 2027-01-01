@@ -18,6 +18,8 @@ Player::Player(QWidget *parent)
         qFatal("libmpv could not start. LC_NUMERIC has to be \"C\".");
     const std::pair<const char *, const char *> options[] = {
         {"vo", "libmpv"}, {"hwdec", "auto-copy-safe"}, {"pause", "yes"}, {"keep-open", "yes"}, {"hr-seek", "yes"}, {"osd-level", "0"},
+        // Each frame is asked for when it is due, not earlier to wait for its moment while drawing.
+        {"video-timing-offset", "0"},
         {"sid", "no"}, {"audio-display", "no"}, {"audio-pitch-correction", "yes"}, {"config", "no"}, {"load-scripts", "no"},
         {"input-default-bindings", "no"}, {"input-vo-keyboard", "no"}, {"terminal", "no"}, {"ytdl", "no"}, {"audio-client-name", "Easy Cut"},
     };
@@ -69,16 +71,18 @@ void Player::drawFrames()
         seen = m_wakes;
         if (m_quit)
             return;
-        const bool fresh = mpv_render_context_update(m_render) & MPV_RENDER_UPDATE_FRAME;
-        if (!m_resized.exchange(false) && !fresh)
-            continue;
+        // Draws even if this says that there is no new frame: mpv forgets to mention one that had to
+        // wait for more than 0.2 s, and the picture would be left behind.
+        mpv_render_context_update(m_render);
         const quint64 both = m_size;
         int size[] = {int(both >> 32), int(both & 0xffffffff)};
         if (size[0] < 1 || size[1] < 1)
             continue;
         QImage image(size[0], size[1], QImage::Format_RGB32);
         size_t stride = size_t(image.bytesPerLine());
+        int wait = 0;
         mpv_render_param params[] = {
+            {MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &wait},
             {MPV_RENDER_PARAM_SW_SIZE, size},
             {MPV_RENDER_PARAM_SW_FORMAT, const_cast<char *>("bgr0")},
             {MPV_RENDER_PARAM_SW_STRIDE, &stride},
@@ -115,7 +119,6 @@ void Player::resizeEvent(QResizeEvent *)
 {
     const QSize pixels = size() * devicePixelRatio();
     m_size = quint64(pixels.width()) << 32 | quint64(pixels.height());
-    m_resized = true;
     wake();
 }
 
