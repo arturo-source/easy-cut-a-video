@@ -81,7 +81,10 @@ jobs:
         run: |
           exe=easycut; [ "$RUNNER_OS" = Windows ] && exe=easycut.exe
           export EASYCUT="$PWD/dist/easycut/$exe"
-          if [ "$RUNNER_OS" = Windows ]; then python tests/real.py; else python3 tests/real.py; fi
+          tests="$PWD/tests/real.py"
+          # From another folder, as people run it: the program has to find its own files.
+          cd "$RUNNER_TEMP"
+          if [ "$RUNNER_OS" = Windows ]; then python "$tests"; else python3 "$tests"; fi
 
       - uses: actions/upload-artifact@v4
         with:

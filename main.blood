@@ -186,7 +186,7 @@ priv fn info(now: Session) -> http.Response {
     let src = now.source
     let first = src.cuts[0].tick
     let out = Info {
-        name: std.path.file_name(src.path) ?? src.path.clone(),
+        name: std.path.file_name_in(std.path.host_flavor(), src.path) ?? src.path.clone(),
         at: [],
         time: [],
         keys: [],
@@ -205,7 +205,7 @@ priv fn info(now: Session) -> http.Response {
 /// A new hidden name beside the video: same disk, so saving is a rename and never a slow copy.
 priv fn scratch(mut s: State, source: str) -> str needs { std.sys.Process } {
     s.files += 1
-    std.path.join(std.path.parent(source) ?? ".", ".easycut-${std.sys.Process.pid()}-${s.files}")
+    std.path.join_in(std.path.host_flavor(), std.path.parent_in(std.path.host_flavor(), source) ?? ".", ".easycut-${std.sys.Process.pid()}-${s.files}")
 }
 
 priv fn load(mut s: State, path: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
@@ -215,7 +215,7 @@ priv fn load(mut s: State, path: str) needs { std.sys.Fs, std.sys.Process } fail
         "mp4" | "mov" | "m4v" | "mkv" | "webm" => {}
         _ => fail Problem { message: "Only MP4, MOV, M4V, MKV and WebM videos can be opened." }
     }
-    clean_leftovers(std.path.parent(full) ?? ".")
+    clean_leftovers(std.path.parent_in(std.path.host_flavor(), full) ?? ".")
     let temp = scratch(mut s, full)
     let source = open_source(full, temp)?
     let preview = full.clone()
@@ -240,7 +240,7 @@ priv fn clean_leftovers(dir: str) needs { std.sys.Fs, std.sys.Process } {
         if parts[0] != ".easycut" || parts.len() < 3 { continue }
         let pid = std.num.parse_u64(parts[1]) ?? continue
         let alive = try { std.sys.Process.kill(pid, 0)?; true } catch { std.os.Errno { code } => code != std.os.ESRCH }
-        if !alive { std.sys.Fs.remove(std.path.join(dir, entry.name)) ?? () }
+        if !alive { std.sys.Fs.remove(std.path.join_in(std.path.host_flavor(), dir, entry.name)) ?? () }
     }
 }
 
@@ -274,7 +274,7 @@ priv fn save(mut s: State) -> str needs { std.sys.Fs } fails { Problem } {
     defer { s.session = .Some(move now) }
     let .Some(result) = now.result.clone() else { fail Problem { message: "You have not changed anything yet." } }
     if now.saved { return result }
-    let ext = std.path.extension(now.source.path) ?? "mp4"
+    let ext = std.path.extension_in(std.path.host_flavor(), now.source.path) ?? "mp4"
     let stem = now.source.path[0..now.source.path.len() - ext.len() - 1].clone()
     let out = "$stem (cut).$ext"
     let n: u64 = 2
@@ -350,9 +350,9 @@ priv fn succeeds(argv: Vec<str>) -> bool needs { std.sys.Process } {
 /// `web/` sits beside the program, or in the current directory under `blood run`.
 priv fn web_dir() -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let program = std.sys.Process.self_path() ?? "."
-    for dir in [std.path.parent(std.sys.Fs.resolve(program) ?? ".") ?? ".", "."] {
-        let web = std.path.join(dir, "web")
-        if std.sys.Fs.exists(std.path.join(web, "index.html")) ?? false { return web }
+    for dir in [std.path.parent_in(std.path.host_flavor(), std.sys.Fs.resolve(program) ?? ".") ?? ".", "."] {
+        let web = std.path.join_in(std.path.host_flavor(), dir, "web")
+        if std.sys.Fs.exists(std.path.join_in(std.path.host_flavor(), web, "index.html")) ?? false { return web }
     }
     fail Problem { message: "The \"web\" folder is not beside the program." }
 }

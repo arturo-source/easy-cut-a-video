@@ -312,7 +312,7 @@ pub fn is_playable(src: Source) -> bool {
 }
 
 pub fn extension(path: str) -> str {
-    let .Some(ext) = std.path.extension_view(path) else { return "" }
+    let .Some(ext) = std.path.extension_view_in(std.path.host_flavor(), path) else { return "" }
     std.text.ascii_lower_str(ext.to_owned())
 }
 
