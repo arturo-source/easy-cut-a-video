@@ -295,7 +295,9 @@ priv fn choose_file() -> Option<str> needs { std.sys.Process } fails { Problem }
         ["kdialog", "--title", title, "--getopenfilename", ".", "*.mp4 *.mov *.m4v *.mkv *.webm *.MP4 *.MOV"],
     ]
     for d in dialogs {
-        let done = std.sys.Process.run_status(std.sys.argv_command(d)) catch { _ => continue }
+        let cmd = std.sys.argv_command(d)
+        cmd.stdout = .Capture
+        let done = std.sys.Process.run_status(cmd) catch { _ => continue }
         let path = done.stdout.trim()
         return if path == "" { .None } else { .Some(path) }
     }
