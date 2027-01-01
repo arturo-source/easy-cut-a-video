@@ -178,7 +178,9 @@ void Player::seek(double time)
 {
     m_time = time;
     m_seeking = true;
-    command({u"seek"_s, fileTime(time), u"absolute+exact"_s});
+    // mpv ignores this while it opens a file, so it waits until then.
+    if (!m_loading)
+        command({u"seek"_s, fileTime(time), u"absolute+exact"_s});
     emit timeChanged();
 }
 
@@ -196,6 +198,8 @@ void Player::readEvents()
             return;
         case MPV_EVENT_FILE_LOADED:
             m_loading = false;
+            if (m_seeking)
+                seek(m_time);
             emit opened();
             break;
         case MPV_EVENT_PLAYBACK_RESTART:

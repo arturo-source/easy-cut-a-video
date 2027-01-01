@@ -86,6 +86,15 @@ private slots:
         QVERIFY(!m_window->isChanged());
     }
 
+    void seekingWhileOpening()
+    {
+        player()->open(m_video, 0, 0, false);
+        player()->seek(2);
+        SHOWS(50);
+        player()->open(m_video, 0, 1, false);
+        SHOWS(25);
+    }
+
     void goingFrameByFrame()
     {
         QTest::mouseClick(timeline(), Qt::LeftButton, {}, timeline()->pointAt(5.01));
