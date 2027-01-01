@@ -376,9 +376,11 @@ void checkPackets(const Track &source, const std::vector<Packet> &wanted, const 
 {
     if (got.packets.size() != wanted.size())
         throw mismatch();
+    // ffmpeg before version 6 writes Opus to Matroska 6.5 ms early, its lead-in, always the same.
+    const double most = source.codec == u"opus" ? 0.008 : 0.002;
     for (size_t i = 0; i < wanted.size(); ++i) {
         const double late = got.seconds(got.packets[i].pts) - source.seconds(wanted[i].pts) - base;
-        if (got.packets[i].size != wanted[i].size || std::abs(late) > 0.002)
+        if (got.packets[i].size != wanted[i].size || std::abs(late) > most)
             throw mismatch();
     }
 }
@@ -396,12 +398,31 @@ Source openSource(const QString &path)
     const bool hasSound = !s.media.audio.empty() && !s.media.audio[0].packets.empty();
     const QString resets = resetTypes(video.codec);
 
-    // Both read the whole file, so they share the time it takes.
+    // These take nearly all the time of opening a video, so they skip what they don't need.
     std::vector<QStringList> jobs;
     if (!resets.isEmpty())
         jobs.push_back({u"-v"_s, u"error"_s, u"-copyts"_s, u"-i"_s, path, u"-map"_s, u"0:%1"_s.arg(video.index), u"-c"_s, u"copy"_s, u"-copyinkf"_s, u"-bsf:v"_s, u"noise=drop='not(key)',filter_units=pass_types=%1"_s.arg(resets), u"-f"_s, u"framecrc"_s, u"-"_s});
-    if (hasSound)
-        jobs.push_back({u"-v"_s, u"error"_s, u"-i"_s, path, u"-map"_s, u"0:%1"_s.arg(s.media.audio[0].index), u"-ac"_s, u"1"_s, u"-ar"_s, QString::number(waveRate), u"-f"_s, u"s16le"_s, u"-"_s});
+    const size_t soundJobs = jobs.size();
+    double soundStart = 0;
+    qint64 partLength = 0; // seconds
+    if (hasSound) {
+        const Track &sound = s.media.audio[0];
+        // Packets before zero are decoder lead-in and make no sound.
+        soundStart = std::max(sound.seconds(sound.packets[0].pts), std::min(0.0, s.media.startTime));
+        const double length = sound.seconds(sound.packets.back().pts) - soundStart;
+        const int parts = length > 60 ? int(together) : 1;
+        partLength = qint64(length / parts) + 1;
+        // aresample keeps to the clock of files with gaps or overlaps, such as those made by joining others.
+        for (int i = 0; i < parts; ++i) {
+            QStringList job{u"-v"_s, u"error"_s, u"-discard:v"_s, u"all"_s};
+            if (i > 0)
+                job << u"-ss"_s << QString::number(soundStart - s.media.startTime + double(i * partLength), 'f', 6);
+            job << u"-i"_s << path << u"-map"_s << u"0:%1"_s.arg(sound.index) << u"-af"_s << u"aresample=async=1:min_hard_comp=0.02"_s << u"-ac"_s << u"1"_s << u"-ar"_s << QString::number(waveRate);
+            if (i + 1 < parts)
+                job << u"-t"_s << QString::number(partLength);
+            jobs.push_back(job << u"-f"_s << u"s16le"_s << u"-"_s);
+        }
+    }
     const auto said = runTogether(u"ffmpeg"_s, jobs);
     if (!resets.isEmpty())
         keepResets(video, said.front());
@@ -419,10 +440,11 @@ Source openSource(const QString &path)
     }
     std::ranges::sort(s.frames);
     if (hasSound) {
-        s.peaks = peaksOf(said.back());
-        const Track &sound = s.media.audio[0];
-        // Packets before zero are decoder lead-in and make no sound.
-        s.peaksStart = std::max(sound.seconds(sound.packets[0].pts), std::min(0.0, s.media.startTime)) - video.seconds(first);
+        for (size_t i = soundJobs; i < said.size(); ++i) {
+            s.peaks.resize(qsizetype(i - soundJobs) * partLength * peaksPerSecond, '\0');
+            s.peaks += peaksOf(said[i]);
+        }
+        s.peaksStart = soundStart - video.seconds(first);
     }
     s.playerStart = playerStart(s.media, first);
     return s;
