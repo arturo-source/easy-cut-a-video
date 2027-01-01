@@ -32,15 +32,11 @@ constexpr size_t together = 4;
 
 std::atomic<bool> stopping = false;
 
-// ffmpeg comes with the app. When it doesn't, it is looked for in the system, and also where
-// Homebrew puts it, which apps opened from the macOS Finder are not told about.
+// ffmpeg comes with the app. When it doesn't, the one of the system is used.
 QString programPath(const QString &name)
 {
     const QString own = QStandardPaths::findExecutable(name, {QCoreApplication::applicationDirPath()});
-    if (!own.isEmpty())
-        return own;
-    const QString system = QStandardPaths::findExecutable(name);
-    return system.isEmpty() ? QStandardPaths::findExecutable(name, {u"/opt/homebrew/bin"_s, u"/usr/local/bin"_s}) : system;
+    return own.isEmpty() ? QStandardPaths::findExecutable(name) : own;
 }
 
 // Runs a program and returns what it printed.

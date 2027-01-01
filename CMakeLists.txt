@@ -22,23 +22,13 @@ target_include_directories(core PUBLIC src ${MPV_INCLUDE})
 target_link_libraries(core PUBLIC Qt6::Widgets Qt6::Svg ${MPV_LIBRARY} Threads::Threads)
 target_compile_options(core PUBLIC -Wall -Wextra)
 
-add_executable(easycut WIN32 MACOSX_BUNDLE src/main.cpp)
+add_executable(easycut WIN32 src/main.cpp)
 target_link_libraries(easycut PRIVATE core)
 qt_add_resources(easycut assets PREFIX "/" BASE assets FILES assets/icon.svg assets/style.qss)
 
 if(WIN32)
   enable_language(RC)
   target_sources(easycut PRIVATE assets/easycut.rc)
-elseif(APPLE)
-  target_sources(easycut PRIVATE assets/icon.icns)
-  set_source_files_properties(assets/icon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-  set_target_properties(easycut PROPERTIES
-    OUTPUT_NAME "Easy Cut"
-    MACOSX_BUNDLE_BUNDLE_NAME "Easy Cut"
-    MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.arturo-source.easycut"
-    MACOSX_BUNDLE_ICON_FILE icon.icns
-    MACOSX_BUNDLE_SHORT_VERSION_STRING 0.2.0
-    MACOSX_BUNDLE_BUNDLE_VERSION 0.2.0)
 else()
   include(GNUInstallDirs)
   install(TARGETS easycut)

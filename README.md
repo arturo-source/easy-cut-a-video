@@ -18,7 +18,6 @@ There is nothing else to install.
 | | |
 |---|---|
 | Windows | Unpack the `.zip` and open `Easy Cut.exe`. It is not signed: choose "More info" and then "Run anyway" |
-| macOS (Apple Silicon) | Unpack the `.zip`. It is not signed: unblock it once with `xattr -dr com.apple.quarantine "Easy Cut.app"` |
 | Linux | `chmod +x EasyCut-linux-x86_64.AppImage` and open it. For Debian 12, Ubuntu 22.10 or anything newer |
 
 ## Use
@@ -41,8 +40,6 @@ Open the video, or drop it on the window.
 | Ctrl+Z, Ctrl+Shift+Z | undo, redo |
 | Ctrl+S | save |
 | Wheel, Ctrl+wheel | go along the sound, zoom it |
-
-On a Mac, Ctrl is ⌘.
 
 ## How a cut works
 
@@ -75,14 +72,12 @@ what is copied and when it plays, and `mp4` lets copied and encoded frames share
 what the person does with the pieces, `project` the files that come out of it, and `player`, `timeline`
 and `window` the interface.
 
-It needs CMake, Ninja, Qt 6.4, libmpv and ffmpeg 5.1 with libx264, and the usual compiler of each system:
-GCC on Linux, Apple Clang on macOS and GCC from [MSYS2](https://www.msys2.org) (UCRT64) on Windows.
+It needs CMake, Ninja, Qt 6.4, libmpv and ffmpeg 5.1 with libx264, and GCC, which on Windows
+comes from [MSYS2](https://www.msys2.org) (UCRT64).
 
 ```sh
 # Debian, Ubuntu
 sudo apt install g++ cmake ninja-build qt6-base-dev libqt6svg6-dev libmpv-dev ffmpeg
-# macOS
-brew install cmake ninja qtbase qtsvg mpv ffmpeg
 # Windows, in the UCRT64 shell
 pacman -S zip mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,qt6-base,qt6-svg,mpv,ffmpeg}
 ```
@@ -92,14 +87,14 @@ cmake -B build -G Ninja && cmake --build build
 build/test_logic          # the rules of cutting
 build/test_window         # uses the window as a person would, checking the frame on screen
 python3 tests/real.py     # real videos: compares every frame and the sound of the result
-packaging/linux.sh        # or macos.sh, windows.sh: the package, in dist
+packaging/linux.sh        # or windows.sh: the package, in dist
 ```
 
-Every push to `main` builds and runs these tests on Linux, macOS and Windows. To publish a release:
+Every push to `main` builds and runs these tests on Linux and Windows. To publish a release:
 
 ```sh
 git tag v0.2.0
 git push origin v0.2.0
 ```
 
-`icon.ico` and `icon.icns` are `icon.svg` in the formats of Windows and macOS.
+`icon.ico` is `icon.svg` in the format of Windows.
