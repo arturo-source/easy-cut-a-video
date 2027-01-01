@@ -26,14 +26,14 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates cmake curl desktop-file-utils ffmpeg file \
-            fonts-dejavu-core g++ git libmpv-dev libqt6svg6-dev ninja-build pkgconf python3 qt6-base-dev xauth xvfb
+            fonts-dejavu-core g++ git libmpv-dev libqt6svg6-dev ninja-build python3 qt6-base-dev
       - uses: actions/checkout@v5
       - name: Build and package
         run: packaging/linux.sh
       - name: Test the logic
         run: build/test_logic
       - name: Test the window
-        run: xvfb-run -a build/test_window
+        run: QT_QPA_PLATFORM=offscreen build/test_window # shortcuts need a window manager otherwise
       - name: Test the package with real videos
         run: |
           cd "$(mktemp -d)"
@@ -51,7 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Install what is needed
-        run: brew install cmake ninja pkgconf qt mpv ffmpeg
+        run: brew install cmake ninja qt mpv ffmpeg
       - name: Build and package
         run: packaging/macos.sh
       - name: Test the logic
@@ -82,7 +82,7 @@ jobs:
           msystem: UCRT64
           update: true
           install: zip unzip
-          pacboy: gcc:p cmake:p ninja:p pkgconf:p python:p qt6-base:p qt6-svg:p mpv:p ffmpeg:p
+          pacboy: gcc:p cmake:p ninja:p python:p qt6-base:p qt6-svg:p mpv:p ffmpeg:p
       - name: Build and package
         run: packaging/windows.sh
       - name: Test the logic

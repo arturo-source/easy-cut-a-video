@@ -80,11 +80,11 @@ GCC on Linux, Apple Clang on macOS and GCC from [MSYS2](https://www.msys2.org) (
 
 ```sh
 # Debian, Ubuntu
-sudo apt install g++ cmake ninja-build pkgconf qt6-base-dev libqt6svg6-dev libmpv-dev ffmpeg
+sudo apt install g++ cmake ninja-build qt6-base-dev libqt6svg6-dev libmpv-dev ffmpeg
 # macOS
-brew install cmake ninja pkgconf qt mpv ffmpeg
+brew install cmake ninja qt mpv ffmpeg
 # Windows, in the UCRT64 shell
-pacman -S zip mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,pkgconf,qt6-base,qt6-svg,mpv,ffmpeg}
+pacman -S zip mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,qt6-base,qt6-svg,mpv,ffmpeg}
 ```
 
 ```sh

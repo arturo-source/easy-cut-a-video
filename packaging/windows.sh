@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds dist/EasyCut-windows-x86_64.zip, with Qt, libmpv and ffmpeg inside, in a MSYS2 UCRT64 shell.
-# Needs: pacman -S zip mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,pkgconf,qt6-base,qt6-svg,mpv,ffmpeg}
+# Needs: pacman -S zip mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,qt6-base,qt6-svg,mpv,ffmpeg}
 set -eu
 cd "$(dirname "$0")/.."
 

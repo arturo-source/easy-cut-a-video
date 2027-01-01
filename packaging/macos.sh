@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds dist/EasyCut-macos-arm64.zip, with Qt, libmpv and ffmpeg inside.
-# Needs: brew install cmake ninja pkgconf qt mpv ffmpeg
+# Needs: brew install cmake ninja qt mpv ffmpeg
 set -eu
 cd "$(dirname "$0")/.."
 

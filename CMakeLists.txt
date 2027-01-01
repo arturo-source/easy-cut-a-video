@@ -11,15 +11,15 @@ endif()
 
 find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Svg)
 find_package(Threads REQUIRED)
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(MPV REQUIRED IMPORTED_TARGET mpv)
+find_path(MPV_INCLUDE mpv/render.h REQUIRED)
+find_library(MPV_LIBRARY mpv REQUIRED)
 
 # Everything but main(), so that the tests can use it too.
 add_library(core STATIC
   src/edit.cpp src/media.cpp src/mp4.cpp src/plan.cpp src/player.cpp src/project.cpp src/source.cpp
   src/timeline.cpp src/window.cpp src/player.h src/timeline.h src/window.h)
-target_include_directories(core PUBLIC src)
-target_link_libraries(core PUBLIC Qt6::Widgets Qt6::Svg PkgConfig::MPV Threads::Threads)
+target_include_directories(core PUBLIC src ${MPV_INCLUDE})
+target_link_libraries(core PUBLIC Qt6::Widgets Qt6::Svg ${MPV_LIBRARY} Threads::Threads)
 target_compile_options(core PUBLIC -Wall -Wextra)
 
 add_executable(easycut WIN32 MACOSX_BUNDLE src/main.cpp)
