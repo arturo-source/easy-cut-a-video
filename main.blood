@@ -17,6 +17,7 @@ priv const BUILD: u32 = 9
 priv const SAVE: u32 = 10
 priv const HELLO: u32 = 11
 priv const BYE: u32 = 12
+priv const ICON: u32 = 13
 
 /// The most one answer carries. Players ask again for the rest, so a large video never has to fit
 /// in memory.
@@ -81,6 +82,7 @@ priv layer App.EasyCut(token: str, web: str, first: str): http.App, Quit needs {
         b.add(.Get, "/editor", PAGE)?
         b.add(.Get, "/app.js", SCRIPT)?
         b.add(.Get, "/style.css", STYLE)?
+        b.add(.Get, "/icon.svg", ICON)?
         b.add(.Get, "/info", INFO)?
         b.add(.Get, "/peaks", PEAKS)?
         b.add(.Get, "/video", VIDEO)?
@@ -118,6 +120,7 @@ priv fn respond(mut s: State, req: http.Request, web: str, first: str) -> http.R
         PAGE => asset("$web/index.html", "text/html; charset=utf-8")?
         SCRIPT => asset("$web/app.js", "text/javascript; charset=utf-8")?
         STYLE => asset("$web/style.css", "text/css; charset=utf-8")?
+        ICON => asset("$web/icon.svg", "image/svg+xml")?
         HELLO => {
             s.quit_at = .None
             if s.session.is_none() && first != "" { load(mut s, first)? }
@@ -291,6 +294,8 @@ priv fn choose_file() -> Option<str> needs { std.sys.Process } fails { Problem }
     let title = "Elige el vídeo"
     let dialogs: Vec<Vec<str>> = [
         ["osascript", "-e", "POSIX path of (choose file with prompt \"$title\" of type {\"public.movie\"})"],
+        // Windows has no command for this, but PowerShell can show the standard window.
+        ["powershell.exe", "-NoProfile", "-STA", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $$d = New-Object System.Windows.Forms.OpenFileDialog; $$d.Title = '$title'; $$d.Filter = 'Vídeos|*.mp4;*.mov;*.m4v;*.mkv;*.webm'; $$o = New-Object System.Windows.Forms.Form -Property @{ TopMost = $$true }; if ($$d.ShowDialog($$o) -eq 'OK') { [Console]::Out.Write($$d.FileName) }"],
         ["zenity", "--file-selection", "--title=$title", "--file-filter=Vídeos | *.mp4 *.mov *.m4v *.mkv *.webm *.MP4 *.MOV"],
         ["kdialog", "--title", title, "--getopenfilename", ".", "*.mp4 *.mov *.m4v *.mkv *.webm *.MP4 *.MOV"],
     ]
@@ -312,9 +317,20 @@ priv fn show_page(url: str) -> bool needs { std.sys.Process } {
         if std.os.target() == .MacOs && succeeds(["open", "-na", app.clone(), "--args", "--app=$url"]) { return true }
     }
     if std.os.target() == .MacOs { return succeeds(["open", url.clone()]) }
-    for d in [["google-chrome", "--app=$url"], ["chromium", "--app=$url"], ["chromium-browser", "--app=$url"], ["brave-browser", "--app=$url"], ["microsoft-edge", "--app=$url"], ["xdg-open", url.clone()]] {
+    let commands: Vec<Vec<str>> = [
+        ["google-chrome", "--app=$url"],
+        ["chromium", "--app=$url"],
+        ["chromium-browser", "--app=$url"],
+        ["brave-browser", "--app=$url"],
+        ["microsoft-edge", "--app=$url"],
+        ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "--app=$url"],
+        ["C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", "--app=$url"],
+        ["rundll32.exe", "url.dll,FileProtocolHandler", url.clone()],
+        ["xdg-open", url.clone()],
+    ]
+    for d in commands {
         let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: false, detached: true }
-        let child = std.sys.spawn_io(std.sys.argv_command(d.to_vec()), options) catch { _ => continue }
+        let child = std.sys.spawn_io(std.sys.argv_command(d), options) catch { _ => continue }
         match move std.sys.IoChild.detach(move child) {
             .Ok(_) => return true
             .Err(e) => {

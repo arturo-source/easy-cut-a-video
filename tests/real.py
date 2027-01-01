@@ -4,13 +4,15 @@ el archivo guardado contiene exactamente los fotogramas esperados y el sonido en
 
     blood build -o easycut && python3 tests/real.py [nombre ...]
 
+La variable EASYCUT permite probar otro ejecutable, como el ya empaquetado.
+
 Cada vídeo lleva un tono distinto cada segundo y su imagen cambia en cada fotograma, así que
 cualquier desfase o fotograma de más o de menos se nota.
 """
-import array, json, math, os, random, re, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import array, hashlib, json, math, os, random, re, subprocess, sys, tempfile, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-APP = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "easycut")
+APP = os.environ.get("EASYCUT") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "easycut")
 SECONDS = 20
 TONE = lambda second: 400 + 40 * (second % 40)
 H264 = ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p"]
@@ -63,7 +65,7 @@ def tone_at(pcm, second):
 
 class App:
     def __init__(self, path):
-        self.p = subprocess.Popen([APP, "--sin-navegador", path], stderr=subprocess.PIPE, text=True)
+        self.p = subprocess.Popen([APP, "--sin-navegador", path], stderr=subprocess.PIPE, encoding="utf-8")
         self.url = re.search(r"http\S+/", self.p.stderr.readline()).group()
         self.post("hello")
 
@@ -127,7 +129,7 @@ def test(name):
         path = os.path.join(d, file)
         tone = f"aevalsrc='0.5*sin(2*PI*(400+40*mod(floor(t),40))*t)':s=48000:d={SECONDS}"
         sh("ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s=320x180:r={fps}:d={SECONDS}", "-f", "lavfi", "-i", tone, *options, path)
-        before = sh("md5sum", path)
+        before = hashlib.md5(open(path, "rb").read()).digest()
         app, done = App(path), []
         try:
             info = json.loads(app.call("info"))
@@ -143,7 +145,7 @@ def test(name):
                     done.append(title)
                 except (AssertionError, RuntimeError) as e:
                     raise AssertionError(f"{name} · {title}: {e}")
-            assert sh("md5sum", path) == before, "se ha tocado el original"
+            assert hashlib.md5(open(path, "rb").read()).digest() == before, "se ha tocado el original"
         finally:
             app.post("bye")
             try:

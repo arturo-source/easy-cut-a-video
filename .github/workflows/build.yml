@@ -1,0 +1,109 @@
+# Compila, prueba y empaqueta Easy Cut en cada sistema. Al subir una etiqueta como v0.1.0,
+# además publica los paquetes en una versión de GitHub.
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BLOOD_VERSION: "0.0.30"
+  # Que el programa funcione en cualquier procesador, no solo en uno como el de la máquina de GitHub.
+  BLOOD_CPU: generic
+  PYTHONUTF8: "1"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64, os: ubuntu-24.04 }
+          - { name: macos-arm64, os: macos-15 }
+          - { name: windows-x86_64, os: windows-2022 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar ffmpeg
+        run: |
+          case "$RUNNER_OS" in
+            Linux) sudo apt-get update && sudo apt-get install -y ffmpeg ;;
+            macOS) brew install ffmpeg ;;
+            Windows) choco install ffmpeg -y --no-progress ;;
+          esac
+          ffmpeg -version | head -1
+
+      - name: Instalar Blood
+        if: runner.os != 'Windows'
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD_VERSION/tools/install/install.sh" -o "$RUNNER_TEMP/install.sh"
+          sh "$RUNNER_TEMP/install.sh" --version "$BLOOD_VERSION"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Instalar Blood (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $script = Join-Path $env:RUNNER_TEMP install.ps1
+          Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/v$env:BLOOD_VERSION/tools/install/install.ps1" -OutFile $script
+          & $script -Version $env:BLOOD_VERSION
+          Join-Path $env:LOCALAPPDATA "Programs\Blood\bin" >> $env:GITHUB_PATH
+
+      - name: Compilar y empaquetar
+        run: |
+          blood --version
+          exe=easycut; [ "$RUNNER_OS" = Windows ] && exe=easycut.exe
+          mkdir -p dist/easycut
+          blood build -o "dist/easycut/$exe"
+          cp -r web README.md dist/easycut/
+          cd dist
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a "easycut-${{ matrix.name }}.zip" easycut
+          else
+            tar czf "easycut-${{ matrix.name }}.tar.gz" easycut
+          fi
+
+      - name: Probar la lógica
+        run: blood test
+
+      - name: Probar el paquete con vídeos reales
+        run: |
+          exe=easycut; [ "$RUNNER_OS" = Windows ] && exe=easycut.exe
+          export EASYCUT="$PWD/dist/easycut/$exe"
+          if [ "$RUNNER_OS" = Windows ]; then python tests/real.py; else python3 tests/real.py; fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: easycut-${{ matrix.name }}
+          path: dist/easycut-*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum easycut-* > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --title "Easy Cut $GITHUB_REF_NAME" --generate-notes
