@@ -2,17 +2,17 @@
 """End-to-end test with real files: makes videos, edits them through the app and checks that the
 saved file holds exactly the expected frames, with the sound in its place.
 
-    blood build -o easycut && python3 tests/real.py [name ...]
+    cmake -B build && cmake --build build && python3 tests/real.py [name ...]
 
 Set EASYCUT to test another executable, such as the packaged one.
 
 Every second of each video has its own tone and every frame is different, so any drift and any
 missing or extra frame shows.
 """
-import array, hashlib, json, math, os, random, re, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import array, hashlib, json, math, os, random, re, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-APP = os.environ.get("EASYCUT") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "easycut")
+APP = os.environ.get("EASYCUT") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "build", "easycut")
 SECONDS = 20
 # Videos where any frame can be an edge; the others only have some marks.
 EXACT = {"mp4", "ntsc", "60fps-44k", "vfr", "mov-pcm", "baseline", "main-long-gop", "open-gop", "no-sound", "two-tracks"}
@@ -82,18 +82,19 @@ def tone_at(pcm, second):
 
 class App:
     def __init__(self, path):
-        self.p = subprocess.Popen([APP, "--no-browser", path], stderr=subprocess.PIPE, encoding="utf-8")
-        self.url = re.search(r"http\S+/", self.p.stderr.readline()).group()
-        self.post("hello")
+        self.p = subprocess.Popen([APP, "--script", path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8")
+        self.info = self.answer()
 
-    def call(self, name, data=None, **headers):
-        return urllib.request.urlopen(urllib.request.Request(self.url + name, data, headers), timeout=100).read()
+    def answer(self):
+        said = json.loads(self.p.stdout.readline() or '{"error": "the app has closed"}')
+        if "error" in said:
+            raise RuntimeError(said["error"])
+        return said
 
-    def post(self, name, body=None):
-        try:
-            return self.call(name, json.dumps(body or {}).encode())
-        except urllib.error.HTTPError as e:
-            raise RuntimeError(json.loads(e.read())["message"])
+    def ask(self, **request):
+        self.p.stdin.write(json.dumps(request) + "\n")
+        self.p.stdin.flush()
+        return self.answer()["path"]
 
 
 def check(name, pieces, info, source, path, out, has_sound):
@@ -163,23 +164,21 @@ def test(name):
         before = hashlib.md5(open(path, "rb").read()).digest()
         app, done = App(path), []
         try:
-            info = json.loads(app.call("info"))
+            info = app.info
             assert info["exact"] == (name in EXACT), f"{name}: exact is {info['exact']}"
             source = frames(path)
             for title, pieces in scenarios(info, random.Random(7)):
                 try:
-                    app.post("build", {"pieces": [{"start": a, "end": b} for a, b in pieces]})
-                    preview = app.call("video", Range="bytes=0-65535")
-                    out = json.loads(app.post("save"))["path"]
-                    if not info["light_preview"]:
-                        assert open(out, "rb").read(65536) == preview, "the saved file is not the previewed one"
+                    preview = os.stat(app.ask(build=pieces))
+                    out = app.ask(save=True)
+                    assert os.path.samestat(preview, os.stat(out)), "the saved file is not the previewed one"
                     check(name, pieces, info, source, path, out, "-an" not in options)
                     done.append(title)
                 except (AssertionError, RuntimeError) as e:
                     raise AssertionError(f"{name} · {title}: {e}")
             assert hashlib.md5(open(path, "rb").read()).digest() == before, "the original was modified"
         finally:
-            app.post("bye")
+            app.p.stdin.close()
             try:
                 app.p.wait(15)
             except subprocess.TimeoutExpired:
