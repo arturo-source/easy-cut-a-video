@@ -66,6 +66,12 @@ private slots:
         QVERIFY(QTest::qWaitForWindowActive(m_window.get()));
     }
 
+    void everyButtonHasATip()
+    {
+        for (const QPushButton *b : m_window->findChildren<QPushButton *>())
+            QVERIFY2(!b->toolTip().isEmpty(), qPrintable(b->text()));
+    }
+
     void badFilesAreExplained()
     {
         QFile bad(m_folder.filePath("bad.mp4"));

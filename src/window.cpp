@@ -42,6 +42,12 @@ QHBoxLayout *row(QWidget *parent = nullptr)
     return r;
 }
 
+QString speedTip(double speed)
+{
+    const QString text = QObject::tr("Only how fast you watch it. The saved video doesn't change");
+    return speed == 1 || speed == 2 ? QObject::tr("%1 key. %2").arg(speed).arg(text) : text;
+}
+
 QString keyText(QKeySequence::StandardKey key) { return QKeySequence(key).toString(QKeySequence::NativeText); }
 
 } // namespace
@@ -96,7 +102,7 @@ QWidget *Window::makeStart()
     column->setSpacing(14);
     auto *logo = new QLabel;
     logo->setPixmap(QIcon(u":/icon.svg"_s).pixmap(QSize(96, 96), devicePixelRatio()));
-    auto *open = button(tr("Open a video"), u"main"_s);
+    auto *open = button(tr("Open a video"), u"main"_s, keyText(QKeySequence::Open));
     open->setObjectName("open");
     connect(open, &QPushButton::clicked, this, &Window::choose);
     column->addStretch();
@@ -179,15 +185,15 @@ QWidget *Window::makeTransport()
     r->addStretch();
     r->addWidget(label(u"watchAt"_s, tr("Watch at")));
     for (const auto &[speed, text] : {std::pair(1.0, u"×1"_s), std::pair(1.5, u"×1.5"_s), std::pair(2.0, u"×2"_s)}) {
-        auto *b = button(text, u"small"_s, tr("Only how fast you watch it. The saved video doesn't change"));
+        auto *b = button(text, u"small"_s, speedTip(speed));
         b->setCheckable(true);
         connect(b, &QPushButton::clicked, this, [this, speed = speed] { setSpeed(speed); });
         m_speeds.emplace_back(speed, b);
         r->addWidget(b);
     }
     r->addSpacing(12);
-    auto *out = button(u"−"_s, u"small"_s, tr("See more time"));
-    auto *in = button(u"+"_s, u"small"_s, tr("See more detail"));
+    auto *out = button(u"−"_s, u"small"_s, tr("See more time (Ctrl+wheel down)"));
+    auto *in = button(u"+"_s, u"small"_s, tr("See more detail (Ctrl+wheel up)"));
     connect(out, &QPushButton::clicked, this, [this] { m_timeline->zoom(2); });
     connect(in, &QPushButton::clicked, this, [this] { m_timeline->zoom(0.5); });
     r->addWidget(label(u"watchAt"_s, tr("Zoom")));
@@ -230,7 +236,7 @@ QWidget *Window::makeActions()
     edge(tr("Ends"), Timeline::To, m_to, u"to"_s);
     r->addWidget(m_length = label(u"length"_s));
     r->addStretch();
-    auto *watch = button(tr("Watch piece"));
+    auto *watch = button(tr("Watch piece"), {}, tr("Plays only what is selected"));
     auto *remove = button(tr("Remove piece"), u"danger"_s, tr("Delete key"));
     remove->setObjectName("remove");
     auto *cancel = button(tr("Cancel"), {}, tr("Esc"));
